@@ -1213,7 +1213,7 @@
           },
           "id": 2401,
           "title": "Rejected Database Calls by Operation and Scope",
-          "description": "Database calls the persistence rate limiter turned away, before they reached the database. This is NOT the same as Resource Exhausted with Cause, which counts requests that FAILED. Most rejections never fail a request: the call is turned away, the task waits and retries, and the request eventually succeeds. So this panel is normally much larger. Measured on a test cluster at one moment: Resource Exhausted with Cause showed 90/s while this showed 785/s. The `resource_exhausted_scope` breakdown is the only thing on the dashboard that separates a per-pod limit (`System`) from a per-namespace or per-shard one (`Namespace`) -- the two Namespace-scoped limits share a tag and can only be told apart from the server log message. Expect a mix of both scopes at once; that is normal, different requests hit different limits.",
+          "description": "Database calls the persistence rate limiter turned away, before they reached the database. With Cassandra persistence it also counts calls the database itself refused, as overloaded or past its disk-usage limit; the `resource_exhausted_cause` label tells them apart (`PersistenceLimit` is the rate limiter). This is NOT the same as Resource Exhausted with Cause, which counts requests that FAILED. Most rejections never fail a request: the call is turned away, the task waits and retries, and the request eventually succeeds. So this panel is normally much larger. Measured on a test cluster at one moment: Resource Exhausted with Cause showed 90/s while this showed 785/s. The `resource_exhausted_scope` breakdown is the only thing on the dashboard that separates a per-pod limit (`System`) from a per-namespace or per-shard one (`Namespace`) -- the two Namespace-scoped limits share a tag and can only be told apart from the server log message. Expect a mix of both scopes at once; that is normal, different requests hit different limits.",
           "type": "timeseries",
           "options": {
             "legend": {
@@ -10499,7 +10499,7 @@
   },
   "timepicker": {},
   "timezone": "utc",
-  "title": "Temporal Server Dashboard v2.38.2",
+  "title": "Temporal Server Dashboard v2.38.3",
   "uid": "temporal-overview-v1",
   "version": 11,
   "weekStart": ""

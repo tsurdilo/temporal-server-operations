@@ -731,7 +731,7 @@ If Cassandra persistence is used, a common root cause is a `range_id` divergence
 
 **Condition:**
 ```promql
-sum(rate(persistence_error_with_type{service_name="history",operation="UpdateShard",error_type="persistence.ShardOwnershipLostError"}[5m])) > 0
+sum(rate(persistence_error_with_type{service_name="history",operation="UpdateShard",error_type="persistence_ShardOwnershipLostError"}[5m])) > 0
 ```
 
 `UpdateShard` is failing its conditional write with `ShardOwnershipLostError` continuously for at least 10 minutes. A single occurrence during a normal ownership handoff (rolling restart, rebalance) is expected and self-resolves within seconds — this error type is deliberately excluded from the generic `persistence_errors` counter for exactly that reason, so this alert queries `persistence_error_with_type` directly with the specific `operation`/`error_type` label pair instead of relying on the generic error rate. A sustained rate means at least one shard is permanently unable to complete its CAS check on acquisition; this typically fires alongside Alert 78 (Shard Fleet Deficit).

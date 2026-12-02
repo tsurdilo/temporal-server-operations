@@ -1,5 +1,13 @@
 # Changelog — Temporal Server Dashboard
 
+## v2.38.3 — 2026-12-02
+
+### Fixed
+
+- **Rejected Database Calls by Operation and Scope (2401)**: description says that with Cassandra
+  persistence the panel also counts calls the database itself refused (overloaded, or past its
+  disk-usage limit), told apart by `resource_exhausted_cause`.
+
 ## v2.38.2 — 2026-11-24
 
 ### Fixed

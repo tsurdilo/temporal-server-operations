@@ -6,7 +6,7 @@ Grafana dashboards for monitoring a self-hosted Temporal Server cluster.
 
 ## Dashboards
 
-### Temporal Server Dashboard — v2.38.2
+### Temporal Server Dashboard — v2.38.3
 
 Comprehensive cluster monitoring: throughput, persistence (including which limit is rejecting database calls), service latencies, throttling, shard movement, workflow stats, matching, visibility (including dual visibility and the Elasticsearch write path), replication, authorization, and the resting load of an idle cluster.
 
@@ -66,7 +66,7 @@ Pre-flight go/no-go checks, WaitReplication catchup progress, HANDOVER drain, fl
 
 ---
 
-### Temporal Task Queue Partitions — v1.5.0
+### Temporal Task Queue Partitions — v1.6.0
 
 Single-queue drill-down for changing a task queue's partition count safely: per-partition backlog drain and `Write > Read` detection, the three throughput ceilings (sync match, backlog write, backlog read+dispatch), the rule-outs that tell you whether matching is even the bottleneck, and (v1.32.0+) server-managed partition counts and backlog routing. Companion to the Changing Task Queue Partitions playbook.
 

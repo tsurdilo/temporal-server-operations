@@ -6,7 +6,7 @@
 
 ### What this alert detects
 
-`persistence_error_with_type{operation="UpdateShard", error_type="persistence.ShardOwnershipLostError"}` has a non-zero rate continuously for at least 10 minutes. This is the persistence layer's conditional write (a Cassandra `IF range_id = ?` LWT, or the SQL-backend equivalent) failing on a shard's ownership-renewal attempt.
+`persistence_error_with_type{operation="UpdateShard", error_type="persistence_ShardOwnershipLostError"}` has a non-zero rate continuously for at least 10 minutes. This is the persistence layer's conditional write (a Cassandra `IF range_id = ?` LWT, or the SQL-backend equivalent) failing on a shard's ownership-renewal attempt.
 
 ### Why it matters
 

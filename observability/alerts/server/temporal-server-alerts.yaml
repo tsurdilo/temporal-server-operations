@@ -1438,7 +1438,7 @@ groups:
       datasourceUid: Prometheus  # DATASOURCE — change to match your Prometheus datasource name or UID
       model:
         editorMode: code
-        expr: sum(rate(persistence_error_with_type{service_name="history",operation="UpdateShard",error_type="persistence.ShardOwnershipLostError"}[5m]))
+        expr: sum(rate(persistence_error_with_type{service_name="history",operation="UpdateShard",error_type="persistence_ShardOwnershipLostError"}[5m]))
         instant: true
         intervalMs: 1000
         maxDataPoints: 43200
