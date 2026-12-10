@@ -87,17 +87,18 @@ why a production cluster sets limits per pod, service-wide and per namespace.
 ### The baseline files and what each file contains
 
 Use the baseline file for the minor release your cluster runs, such as `baseline-v1.31.yaml` for
-v1.31.4:
+v1.31.4. The [baseline dynamic config README](../dynamic-config/README.md) lists the same baseline
+files:
 
 | Server release | Baseline file |
 |---|---|
-| v1.26.x | `baseline-v1.26.yaml` |
-| v1.27.x | `baseline-v1.27.yaml` |
-| v1.28.x | `baseline-v1.28.yaml` |
-| v1.29.x | `baseline-v1.29.yaml` |
-| v1.30.x | `baseline-v1.30.yaml` |
-| v1.31.x | `baseline-v1.31.yaml` |
-| v1.32.x | `baseline-v1.32.yaml` |
+| v1.26.x | [`baseline-v1.26.yaml`](../dynamic-config/baseline/baseline-v1.26.yaml) |
+| v1.27.x | [`baseline-v1.27.yaml`](../dynamic-config/baseline/baseline-v1.27.yaml) |
+| v1.28.x | [`baseline-v1.28.yaml`](../dynamic-config/baseline/baseline-v1.28.yaml) |
+| v1.29.x | [`baseline-v1.29.yaml`](../dynamic-config/baseline/baseline-v1.29.yaml) |
+| v1.30.x | [`baseline-v1.30.yaml`](../dynamic-config/baseline/baseline-v1.30.yaml) |
+| v1.31.x | [`baseline-v1.31.yaml`](../dynamic-config/baseline/baseline-v1.31.yaml) |
+| v1.32.x | [`baseline-v1.32.yaml`](../dynamic-config/baseline/baseline-v1.32.yaml) |
 
 Each baseline file has four parts, always in the same order:
 
@@ -108,7 +109,8 @@ Each baseline file has four parts, always in the same order:
 3. **Dynamic configs for one setup**, such as multi-cluster replication. Commented out until your
    cluster has the setup.
 4. **Dynamic configs for troubleshooting.** Commented out. Each troubleshooting dynamic config is for
-   one specific problem, and links to the playbook that covers that problem.
+   one specific problem, and its comment names the problem and the default to put back.
+   [Section 4.9](#49-troubleshooting) links the playbook that covers each problem.
 
 Every dynamic config value in the baseline files comes from a recommendation in this knowledge
 base's [playbooks](./README.md).
