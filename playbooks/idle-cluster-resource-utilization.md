@@ -359,7 +359,7 @@ How the numbers were taken:
   work](#background-work-a-temporal-server-always-runs); where a number was measured with archival
   off, it says so.
 - **An external health poller ran against the cluster**, checking history service health as
-  [History Host Health](./history-host-health.md#8-setting-up-the-deephealthcheck-poller)
+  [History Host Health](./history-host-health.md#9-setting-up-the-deephealthcheck-poller)
   describes. It makes no database calls, so it has no effect on the numbers here; a cluster
   without one has the same numbers.
 - **Database calls per second** were averaged over whole five-minute periods — the length of the
@@ -558,7 +558,7 @@ these settings, measure your resting load again with [section
 | `system.namespaceCacheRefreshInterval` | 2s | Fewer namespace list reads, in proportion. A changed namespace setting takes up to that long to reach every service instance. | Every service instance reads the whole namespace list again as soon as the previous read returns, without ever pausing. |
 | `system.clusterMetadataRefreshInterval` | 1m | Fewer reads of the cluster's record. Changes to another cluster's address take longer to be picked up. The value is read once, when the service instance starts, so a change takes effect only after the service instance restarts. | No service instance can start, so the cluster does not come up: the server cannot start a timer with a zero interval. |
 | `matching.nexusEndpointsRefreshInterval` | 10s | Fewer Nexus endpoint reads, on one matching instance only. | The matching instance that owns the Nexus check reads the endpoint list again as soon as the previous read returns, without ever pausing. |
-| `matching.updateAckInterval` | 1m (5m for the per-namespace worker's task queue) | Fewer ownership reads per task queue partition. | Every loaded partition reads its ownership record again as soon as the previous read returns, without ever pausing. |
+| `matching.updateAckInterval` | 1m (5m for the per-namespace worker's task queue) | Fewer reads or writes of the task queue record of each task queue partition. | Every loaded partition reads or writes its task queue record again and again, without ever pausing. From v1.31.0, with `matching.enableFairness` turned on, the matching service crashes. |
 | `matching.numTaskqueueReadPartitions`, `matching.numTaskqueueWritePartitions` | 4 per task queue; 1 for a few internal queues the server sets itself ([section 3.2](#32-database-calls-made-once-for-the-whole-cluster)) | More partitions on the internal task queues that have four; every partition loaded adds one read a minute. Change the read and write settings together — [Changing Task Queue Partitions](./change-task-queue-partitions.md) covers how. | The same as 1: one partition per task queue. |
 
 The membership write in [section 3.1](#31-database-calls-each-service-instance-makes-at-rest) has
@@ -573,8 +573,10 @@ server's code.
 >   list nonstop.
 > - `matching.nexusEndpointsRefreshInterval` at 0 — the matching instance that owns the Nexus check
 >   re-reads the endpoint list nonstop.
-> - `matching.updateAckInterval` at 0 — every loaded task queue partition re-reads its ownership
->   record nonstop; with `matching.enableFairness` turned on, the matching service crashes instead.
+> - `matching.updateAckInterval` at 0 — every loaded task queue partition reads or writes its task
+>   queue record nonstop. With the classic matcher, the default before v1.31.0, each database call
+>   is a write. From v1.31.0, with `matching.enableFairness` turned on, the matching service crashes
+>   instead.
 > - `system.clusterMetadataRefreshInterval` at 0 — no service instance can start. Every frontend,
 >   internal frontend, history, matching and worker process exits as it starts, so the cluster does
 >   not come up. Instances already running keep the old value until they are restarted.

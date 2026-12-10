@@ -622,7 +622,7 @@ Then read off which situation you are in:
 | Clearing high, cache misses low, ratio **above 5** | **Write-Reject Loop Indicator** | The [write-reject loop](#31-the-sequence-that-creates-the-loop) | **Carry on with this playbook.** The next section is the `history.taskScheduler…` settings |
 | **Cache misses high** | **Write-Reject Loop Indicator**, the cache-miss line | Ordinary cache pressure: state is being evicted, not discarded | A different problem. Raise `history.hostLevelCacheMaxSize` (default **128,000** entries, with a byte cap in `history.hostLevelCacheMaxSizeBytes`) |
 | Attempts far above what reached the store | **Rejected Database Calls by Operation and Scope** against **Database Calls That Reached the Database** | Part of the rate you are reacting to never touched the store | Nothing to fix. Re-read your numbers using what reached the database |
-| Client-facing operations refused | **Resource Exhausted with Cause** | Client traffic is itself over the limit | That is the persistence playbook's decision: [History Persistence QPS Limits](./history-persistence-qps-limits.md) |
+| Client-facing operations refused | **Resource Exhausted with Cause** | Client traffic is itself over the limit | That decision belongs to the [History Persistence QPS Limits](./history-persistence-qps-limits.md) playbook |
 | Only `Get*Tasks` refused, nothing stalling | **Rejected Database Calls by Operation and Scope**, with **Immediate / Scheduled Queue Lag per Pod** steady | Loading is being throttled, not task processing | Handled later here, as the second step: the `history.<queue>ProcessorMaxPoll…` settings, after scheduling is right |
 | `Get*Tasks` steady while little work is running | **Persistence Requests Total per Operation** | The idle poll floor, not churn | Nothing. Work out `shards × 4 ÷ 300` first — about **27 a second** on a 2048-shard cluster with archival enabled and no workload |
 
@@ -1406,7 +1406,7 @@ Two settings cap it, and the second is usually not set:
 >   database protection changes: while `history.persistenceGlobalMaxQPS` is set, that is still the
 >   limit the pod enforces, and `history.persistenceMaxQPS` is ignored for that purpose. It is used
 >   for one other thing — working out the poll ceilings in the table above — and that is why it
->   needs a value. The persistence playbook says the same thing in
+>   needs a value. The [History Persistence QPS Limits](./history-persistence-qps-limits.md) playbook says the same thing in
 >   [what each setting does when set to `0`](./history-persistence-qps-limits.md#26-what-each-setting-does-when-set-to-0).
 > - **Or set `history.<queue>ProcessorMaxPollHostRPS` yourself**, per queue. When that setting has a
 >   value, it is the pod's poll ceiling directly and nothing is calculated from
@@ -1557,8 +1557,8 @@ for any reason.
 #### Alert 87 and alert 86 are layers, not alternatives
 
 [Alert 86 — History Database Calls Rejected](./history-persistence-qps-limits.md#51-alert-86--history-database-calls-rejected)
-belongs to the companion playbook,
-[History Persistence QPS Limits](./history-persistence-qps-limits.md). It watches one thing:
+belongs to the
+[History Persistence QPS Limits](./history-persistence-qps-limits.md) playbook. It watches one thing:
 database calls the limiter refused. **Alert 87 watches those same refused calls and the loop ratio
 together** — which is why one is a warning and the other is critical.
 
@@ -1574,7 +1574,7 @@ together** — which is why one is a warning and the other is critical.
 
 | What is firing | What it means | What to do |
 |---|---|---|
-| **86 only** | The limiter is refusing calls, and they are draining. Common, and not by itself a loop. | The companion playbook's [four checks](./history-persistence-qps-limits.md#45-four-checks-and-what-each-one-tells-you-to-change) |
+| **86 only** | The limiter is refusing calls, and they are draining. Common, and not by itself a loop. | The [four checks](./history-persistence-qps-limits.md#45-four-checks-and-what-each-one-tells-you-to-change) in the [History Persistence QPS Limits](./history-persistence-qps-limits.md) playbook |
 | **86 and 87** | The normal picture for the loop. 87 requires refused calls, so 86's condition is usually met too. | [3.5](#35-before-you-change-anything) |
 | **87 only** | Still the loop — read it exactly as the row above. The two alerts count refusals differently: 86 counts each scope and cause on its own, 87 adds every `PersistenceLimit` refusal together. A cluster whose refusals are split evenly across scopes can pass 87's threshold while each of 86's instances stays under its own. | [3.5](#35-before-you-change-anything) |
 | **87 alone with no refusals at all** | Not possible. The rule cannot fire without the rejection condition. If you think you are seeing it, check that the rule deployed is the one in this set. | — |
@@ -1591,8 +1591,9 @@ what is already set, and the alert cannot know that.
 
 > ### Recommendation: keep alert 87's rejection gate equal to alert 86's threshold
 >
-> Both ship at **10 refused calls a second**. If you raise alert 86's threshold — the companion
-> playbook's [5.2](./history-persistence-qps-limits.md#52-adjusting-when-alert-86-fires) says when
+> Both ship at **10 refused calls a second**. If you raise alert 86's threshold —
+> [Adjusting when alert 86 fires](./history-persistence-qps-limits.md#52-adjusting-when-alert-86-fires)
+> in the [History Persistence QPS Limits](./history-persistence-qps-limits.md) playbook says when
 > that is the right thing to do, on a cluster that throttles routinely and recovers every time —
 > **raise 87's gate to the same number in the same change.** Leave them apart and 87 fires on a
 > level of rejection you have already decided is normal for your cluster.

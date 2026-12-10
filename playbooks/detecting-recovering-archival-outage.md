@@ -88,11 +88,12 @@ Detection is driven from the **Archival Health** row of the [Temporal Server Das
 
 ### Signal 1 — Is archival failing?
 
-Archival normally succeeds, so a sustained error rate means the backend is failing. Three panels answer this:
+Archival normally succeeds, so a sustained error rate means the backend is failing. Four panels answer this:
 
 - **Archival Attempt Error Rate** — the main signal. Any sustained non-zero rate means archival is failing.
-- **Archival Attempts by Status** — confirms it. `ok` should drop toward zero; `err` is a real backend failure; `rate_limit_exceeded` is just archival rate-limiting, not an outage.
+- **Archival Attempts by Status** — confirms it. `ok` should drop toward zero; `err` is a real backend failure. `rate_limit_exceeded` means archival is held back by `history.archivalBackendMaxRPS` (archive requests per second, per history pod, default 10000), not by the backend. **`rate_limit_exceeded` with `ok` at zero means archival has stopped:** the limit is below the number of archival types turned on (2 with history and visibility archival), or `0`. Alert 81 does not fire for it. Raise the limit, and the stuck archives complete on their own within a few minutes.
 - **Archival Errors by Type** — tells you if it will recover on its own. `non-retryable` (bad endpoint, DNS NXDOMAIN) means a hard outage that needs action; `transient` (timeouts, dropped connections) may clear by itself. Note: this is not emitted by default for a **custom** archival provider — make sure your implementation emits these counters, or this panel stays empty (the built-in S3/GCS archivers already emit them).
+- **Archive Time per History Pod** — how long each successful archive takes. Normal is milliseconds. Seconds with no errors means archival is not failing but is held back, by `history.archivalBackendMaxRPS` or by a slow backend.
 
 If the errors are sustained and non-retryable, treat it as a real outage and move to the [recommended action](#5-recommended-action--pause-archival).
 
@@ -166,6 +167,8 @@ Once the backend is reachable again, restore the two values to **whatever they w
 history.archivalProcessorSchedulerWorkerCount = 512   # restore to your previous value (default: 512)
 history.archivalProcessorMaxPollRPS         = 20      # restore to your previous value (default: 20)
 ```
+
+**To drain the backlog more gently,** lower `history.archivalBackendMaxRPS` before you restore the two values, and raise it back once the backlog is gone. It caps how many archive requests per second each history pod sends to the backend. Archives over the cap wait instead of failing, and none reach the DLQ. A change takes up to a minute to apply. Never set it below the number of archival types turned on (2 with history and visibility archival), or to `0`: archival then stops completely (see [Signal 1](#signal-1--is-archival-failing)).
 
 The queued-up archival backlog drains and archives complete. **Retention cleanup also catches up:** while archival was paused, closed workflows could not be deleted yet — Temporal deletes a workflow only after it has been archived — so they piled up in the database. That is expected; they get cleaned up now that archival is running again.
 

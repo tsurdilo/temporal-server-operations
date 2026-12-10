@@ -1,5 +1,24 @@
 # Changelog — Temporal Task Queue Partitions Dashboard
 
+## v1.6.1 — 2026-12-09
+
+### Fixed
+- Header text panel (2): says to restart the matching pods after changing `metrics.breakdownByPartition` or `metrics.breakdownByTaskQueue`.
+
+### Documentation
+- Readme "Prerequisites": what the backlog panels show until the matching pods restart after a flag change.
+
+## v1.6.0 — 2026-11-30
+
+### Removed
+- **Dispatch Rate-Limiting by Partition (opt-in)** (35): its `poller_scale_decision{reason="rate_limited"}` series counts poller-scaling decisions held back, not dispatch rate limiting.
+
+### Changed
+- **Async Match Latency by Partition** (13): full width in the **Sync Match & Dispatch — Path 1 Ceiling** row.
+
+### Documentation
+- Readme: removed the panel from Row 2 and from the per-partition panel list.
+
 ## v1.5.0 — 2026-11-17
 
 ### Added

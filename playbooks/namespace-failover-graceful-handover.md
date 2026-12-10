@@ -325,16 +325,16 @@ TemporalNamespaceDivision = 'TemporalScheduler' AND TemporalSchedulePaused = tru
 
 These are visibility queries (not live state) — they confirm presence and pause state but not whether the scheduler is actively firing. Use `temporal schedule describe` for live health.
 
-**Useful metrics to monitor after handover on the new active**
+**Schedule panels to watch on the new active after handover**
 
-| Metric | What to expect |
+Open the [Schedules row](../observability/dashboards/server/temporal-server-readme.md#26-schedules) of the Temporal Server dashboard (v2.40.0 and later) on the new active cluster.
+
+| Panel | What to expect |
 |---|---|
-| `schedule_action_delay` | Should return to normal shortly after schedules resume |
-| `schedule_action_e2e_delay` | May be temporarily elevated if many fires are being caught up |
-| `schedule_action_errors` | Should be zero — any errors are worth investigating |
-| `schedule_missed_catchup_window` | Should be zero for a normal handover |
-| `schedule_rate_limited` | May spike briefly during catchup — if sustained, raise `worker.schedulerNamespaceStartWorkflowRPS` |
-| `schedule_buffer_overruns` | Should be zero — non-zero means fires were dropped during catchup |
+| **Schedule Start Delay by Namespace** | Returns to normal shortly after schedules resume. The `incl. overlap wait` line (v1.32.0 and later) can stay higher for a while if many fires are being caught up. |
+| **Schedule Starts per Second by Namespace** | Returns to the namespace's usual rate. A rate that stays flat near `worker.schedulerNamespaceStartWorkflowRPS` while the start delay climbs means the start limit is slowing down catch-up. |
+| **Schedule Starts Delayed by the Start Limit** | Can rise briefly during catch-up. If it stays up, raise `worker.schedulerNamespaceStartWorkflowRPS`. Classic schedules only. |
+| **Schedule Starts Missed, Dropped or Failed** | Stays at zero for a normal handover. `missed catch-up window` means fires due during the handover were skipped. `dropped, buffer full` means fires were dropped during catch-up. `start errors` are worth investigating. |
 
 **Scanner workflows (optional, disabled by default)**
 

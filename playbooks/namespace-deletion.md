@@ -71,9 +71,10 @@ metric — [section 6](#6-following-a-namespace-deletion-in-progress) covers it.
 - **Both visibility stores**, with the differences called out where they exist — what happens to
   a namespace's search attributes is one, and depends on whether visibility is SQL or
   Elasticsearch.
-- **Single- and multi-cluster setups.** On a multi-cluster setup, a namespace that is passive in
-  the current cluster cannot be deleted there —
-  [section 5](#5-four-checks-a-deletenamespace-request-must-pass) covers that along with the other refusals.
+- **Single- and multi-cluster setups.** From v1.27.0, on a multi-cluster setup, a namespace that
+  is passive in the current cluster cannot be deleted there.
+  [Section 5](#5-four-checks-a-deletenamespace-request-must-pass) covers the refusal on a passive
+  cluster with the other refusals, and what v1.26 does instead.
 
 ---
 
@@ -287,9 +288,10 @@ version and whether workflow-delete replication is enabled, the executions delet
 cluster may also be removed on the other clusters, leaving the namespace there present but
 empty.
 
-**A namespace can only be deleted on the cluster where it is active.** Calling
-`DeleteNamespace` on a cluster where the namespace is passive is refused —
-[section 5](#5-four-checks-a-deletenamespace-request-must-pass) covers that with the other refusals.
+**From v1.27.0, a namespace can only be deleted on the cluster where it is active.** A
+`DeleteNamespace` request on a cluster where the namespace is passive is refused.
+[Section 5](#5-four-checks-a-deletenamespace-request-must-pass) covers the refusal on a passive
+cluster with the other refusals, and what v1.26 does instead.
 
 > **Deleting a global namespace on every one of its clusters has a required order.**
 > [Namespace Failover — Graceful
@@ -592,10 +594,16 @@ request has to pass before a deletion starts, and what each one rejects.
 ## 5. Four checks a `DeleteNamespace` request must pass
 
 **Four checks run before a namespace deletion changes anything, and failing any one of them
-ends the request.** All four run inside step 1, checking that the namespace may be deleted —
-the first row of the step table in
-[section 2](#2-how-the-server-runs-a-namespace-deletion) — so they finish before the namespace
-is marked deleted and before it is renamed.
+ends the request.** From v1.27.0, the four checks run inside step 1 of the step table in
+[section 2](#2-how-the-server-runs-a-namespace-deletion), which checks that the namespace may be
+deleted. The four checks finish before the namespace is marked deleted and before the namespace
+is renamed.
+
+**On v1.26, the server checks only for the `temporal-system` namespace.** The frontend refuses a
+deletion of the `temporal-system` namespace before any workflow starts, with the error
+`Unable to delete system namespace.` The checks for passive, protected and Nexus target namespaces
+do not exist on v1.26. A v1.26 cluster therefore also starts a deletion of a namespace that is
+passive on that cluster.
 
 **A refused `DeleteNamespace` request gets an error back, not an OK response.** The
 `DeleteNamespace` API hands the failed precondition straight to the caller, the delete namespace
@@ -644,11 +652,17 @@ row:
 #### Protected namespaces are the one check an operator sets up in advance
 
 **`worker.protectedNamespaces` is a list of namespace names that cannot be deleted**, and it is
-empty by default. Adding a name to it makes every `DeleteNamespace` request for that namespace
-fail, including one sent by mistake and one sent by automation.
+empty by default. The setting exists from v1.27.0. Adding a name to the list makes every
+`DeleteNamespace` request for that namespace fail, including one sent by mistake and one sent by
+automation.
 
 **The list holds namespace names, matched exactly.** There is no pattern matching and no way
 to protect a namespace by its id, so each name has to be written as it is registered.
+
+**Each cluster checks its own list.** A namespace deletion runs on the cluster that received the
+`DeleteNamespace` request, and that cluster reads `worker.protectedNamespaces` from its own
+dynamic config. On a multi-cluster setup, put the same list in the dynamic config of every
+cluster.
 
 **A name can be protected before the namespace exists, and protecting it does not reserve it.**
 The setting is read only when a deletion is validated — nothing consults it when a namespace is

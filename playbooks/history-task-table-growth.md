@@ -255,7 +255,7 @@ from you.
 database calls, and [History Task Processing](./history-task-processing-tuning.md) covers a task
 pipeline that is too slow. **This playbook is the third case: a pipeline that is completing its work
 normally while nothing is being deleted behind it.** It also covers the checkpoint and
-acknowledgement intervals that the task-processing playbook deliberately leaves out, because they
+acknowledgement intervals that the [History Task Processing](./history-task-processing-tuning.md) playbook deliberately leaves out, because they
 are what sets the cleanup cadence.
 
 **Audience**
@@ -1149,8 +1149,15 @@ changing them is and is not worth doing.
 ### 5.4 Whether to change the priority weights
 
 `history.timerProcessorSchedulerActiveRoundRobinWeights` sets the weights, with an equivalent for
-each other category and a separate standby variant for each. **It takes a namespace constraint**,
-which is what makes it usable here, and it is a hot reload — no restart.
+each other category and a separate standby variant for each. **The setting takes a namespace
+constraint**, which is what makes it usable here.
+
+**A new weight does not reach a namespace whose tasks keep arriving.** The history service gives a
+namespace its weights when the first task of the namespace arrives, and keeps those weights while
+more tasks keep arriving. A new weight applies after a rolling restart of the history service,
+after a later change to the namespace, or after the namespace's tasks of that kind stop for an
+hour. On a namespace with a stalled cleanup backlog, expect to restart the history service for a
+new weight to apply.
 
 **For an ordinary stalled cleanup, leave the weights alone.** They are not what stopped the
 watermark, and raising the preemptable share cluster-wide takes capacity from work your users are
@@ -1901,7 +1908,9 @@ pointed at:**
    [8.2](#82-read-a-shards-readers-and-scopes) is where you get it.
 3. **Wait at least ten minutes before changing anything else.** The cleanup panels rate over
    five-minute windows and deletes fire on a thirty-second checkpoint, so a shorter wait tells you
-   nothing. Both settings are hot reloads; there is nothing to restart.
+   nothing. A new rate limit applies within about a minute, with no restart of any service. A new
+   priority weight can need a rolling restart of the history service first, as
+   [5.4](#54-whether-to-change-the-priority-weights) explains.
 4. **Check two things**: **[Task Row Cleanup Attempts by Category](../observability/dashboards/server/temporal-server-readme.md#23-history-task-cleanup)** rising off zero for that
    category, and the per-day counts from
    [8.3](#83-tell-a-stuck-cohort-from-ordinary-retained-traffic) falling on a re-run.

@@ -1,0 +1,668 @@
+# =====================================================================================
+# Recommended baseline dynamic config for a production Temporal cluster
+# baseline-v1.29.yaml — server v1.29.x
+# =====================================================================================
+# Every dynamic config and default checked against every v1.29.x release tag of the server source.
+# Validated with zero warnings by the v1.29.7 server. Explained in playbooks/production-baseline-dynamic-config.md.
+#
+# How to use this file
+#   - Copy it as your dynamic config file. Every uncommented setting exists in every
+#     v1.29.x release.
+#   - Why each value is set and how to size it for your cluster:
+#     playbooks/production-baseline-dynamic-config.md. Each section below links its part.
+#   - Tier 1 numbers are EXAMPLES, worked for this example cluster:
+#         3 frontend pods, 3 history pods, 3 matching pods, 2 worker pods
+#     Per-pod values are the server defaults, except where a comment says otherwise.
+#     Service-wide values are the per-pod value times the number of pods of the service.
+#     Per-namespace values are 75% of the limit all namespaces share.
+#   - "Restart: no" means a change takes effect on running pods.
+#   - Every entry is a list of {value, constraints}. A bare value does not parse. A key
+#     listed twice is an error and the server ignores the whole file.
+#
+# Tiers
+#   1. Must have for prod  — request rate, persistence, task processing, visibility, archival
+#                            batch operations, workflow ID reuse throttling and schedules
+#   2. Always set          — same values on every cluster, no sizing
+#   3. Feature blocks      — commented out; turn on the ones that match your setup
+#   4. Emergency settings  — commented out; use only while fixing a problem
+# Dynamic configs never to change:
+#   playbooks/production-baseline-dynamic-config.md#5-dynamic-configs-never-to-change
+# =====================================================================================
+
+
+# =====================================================================================
+# TIER 1 — MUST HAVE FOR PROD
+# Several service-wide limits default to 0, which means off: they are set here on purpose.
+# playbooks/production-baseline-dynamic-config.md#3-dynamic-configs-that-set-limits
+# =====================================================================================
+
+# -------------------------------------------------------------------------------------
+# 1.1 Frontend request rate
+# These limits also apply to the internal-frontend pods, except the two
+# frontend.globalNamespaceRPS* limits.
+# playbooks/production-baseline-dynamic-config.md#33-request-rate-limits
+# -------------------------------------------------------------------------------------
+
+# All calls one frontend pod accepts per second, every namespace together.
+# Default 2400. Restart: no.
+frontend.rps:
+  - value: 2400
+
+# All calls the whole frontend service accepts per second. Default 0 (off). Restart: no.
+# Example: 2400 per pod x 3 frontend pods.
+frontend.globalRPS:
+  - value: 7200
+
+# Calls one namespace may make per second to one frontend pod. Default 2400. Restart: no.
+# Example: 75% of frontend.rps.
+frontend.namespaceRPS:
+  - value: 1800
+
+# Calls one namespace may make per second across the whole frontend service.
+# Default 0 (off). Restart: no. Example: 1800 per pod x 3 frontend pods.
+frontend.globalNamespaceRPS:
+  - value: 5400
+
+# List / Count / Scan calls one namespace may make per second to one frontend pod.
+# Default 10. Restart: no.
+frontend.namespaceRPS.visibility:
+  - value: 10
+
+# List / Count / Scan calls one namespace may make per second across the frontend service.
+# Default 0 (off). Restart: no. Example: 10 per pod x 3 frontend pods.
+frontend.globalNamespaceRPS.visibility:
+  - value: 30
+
+# Long polls (worker task polls) one namespace may hold open on one frontend pod.
+# Default 1200. Restart: no.
+frontend.namespaceCount:
+  - value: 1200
+
+# Long polls one namespace may hold open across the frontend service.
+# Default 0 (off). Restart: no. Example: 1200 per pod x 3 frontend pods.
+frontend.globalNamespaceCount:
+  - value: 3600
+
+# -------------------------------------------------------------------------------------
+# 1.2 History and matching request rate
+# Calls from the other Temporal services. No service-wide version exists for these, and no
+# per-namespace version before v1.32.0.
+# playbooks/production-baseline-dynamic-config.md#33-request-rate-limits
+# -------------------------------------------------------------------------------------
+
+# All calls one history pod accepts per second. Default 3000. Restart: no.
+history.rps:
+  - value: 3000
+
+# All calls one matching pod accepts per second. Default 1200. Restart: no.
+matching.rps:
+  - value: 1200
+
+# -------------------------------------------------------------------------------------
+# 1.3 History persistence limits
+# Persistence operations per second sent to the primary persistence store.
+# playbooks/production-baseline-dynamic-config.md#34-persistence-limits
+# -------------------------------------------------------------------------------------
+
+# Persistence operations per second for the whole history service. Default 0 (off).
+# Restart: no. Example: 9000 per pod x 3 history pods.
+history.persistenceGlobalMaxQPS:
+  - value: 27000
+
+# Persistence operations per second for one history pod. Default 9000. Restart: no.
+# Example: 27000 / 3 history pods.
+history.persistenceMaxQPS:
+  - value: 9000
+
+# Persistence operations per second one namespace may send across the history service.
+# Default 0 (off). Restart: no. Example: 75% of history.persistenceGlobalMaxQPS.
+history.persistenceGlobalNamespaceMaxQPS:
+  - value: 20250
+
+# Persistence operations per second one namespace may send on one history pod.
+# Default 0 (off). Restart: no. Example: 75% of history.persistenceMaxQPS.
+history.persistenceNamespaceMaxQPS:
+  - value: 6750
+
+# Persistence operations per second one namespace may send on one shard.
+# Default 0 (off). Restart: no.
+history.persistencePerShardNamespaceMaxQPS:
+  - value: 500
+
+# Adaptive backoff for history pods. Restart: no. The threshold values are examples.
+# playbooks/production-baseline-dynamic-config.md#36-adaptive-backoff
+history.persistenceDynamicRateLimitingParams:
+  - value:
+      enabled: true
+      latencyThreshold: 200.0
+      errorThreshold: 0.05
+      rateMultiMin: 0.2
+
+# Adaptive backoff for the frontend, matching and worker services. Off in the baseline.
+# frontend.persistenceDynamicRateLimitingParams:
+#   - value:
+#       enabled: true
+#       latencyThreshold: 200.0
+#       errorThreshold: 0.05
+#       rateMultiMin: 0.2
+# matching.persistenceDynamicRateLimitingParams:
+#   - value:
+#       enabled: true
+#       latencyThreshold: 200.0
+#       errorThreshold: 0.05
+#       rateMultiMin: 0.2
+# worker.persistenceDynamicRateLimitingParams:
+#   - value:
+#       enabled: true
+#       latencyThreshold: 200.0
+#       errorThreshold: 0.05
+#       rateMultiMin: 0.2
+
+# -------------------------------------------------------------------------------------
+# 1.4 Matching, frontend and worker persistence limits
+# playbooks/production-baseline-dynamic-config.md#34-persistence-limits
+# -------------------------------------------------------------------------------------
+
+# Matching: default 3000 per pod; service-wide, per-namespace and service-wide
+# per-namespace default 0 (off). Restart: no.
+matching.persistenceGlobalMaxQPS:
+  - value: 9000
+matching.persistenceMaxQPS:
+  - value: 3000
+matching.persistenceGlobalNamespaceMaxQPS:
+  - value: 6750
+matching.persistenceNamespaceMaxQPS:
+  - value: 2250
+
+# Frontend: default 2000 per pod; the others default 0 (off). Restart: no.
+# These also apply to the internal-frontend pods.
+frontend.persistenceGlobalMaxQPS:
+  - value: 6000
+frontend.persistenceMaxQPS:
+  - value: 2000
+frontend.persistenceGlobalNamespaceMaxQPS:
+  - value: 4500
+frontend.persistenceNamespaceMaxQPS:
+  - value: 1500
+
+# Worker service (Temporal's internal workers: scanners, cleanup, batch).
+# Default 500 per pod; the others default 0 (off). Restart: no.
+worker.persistenceGlobalMaxQPS:
+  - value: 1000
+worker.persistenceMaxQPS:
+  - value: 500
+worker.persistenceGlobalNamespaceMaxQPS:
+  - value: 750
+worker.persistenceNamespaceMaxQPS:
+  - value: 375
+
+# -------------------------------------------------------------------------------------
+# 1.5 History task processing limits
+# Example: 27000 (history.persistenceGlobalMaxQPS) / 3.69 persistence operations per task
+# -> about 7300 tasks/s.
+# playbooks/production-baseline-dynamic-config.md#35-history-task-processing-limits
+# -------------------------------------------------------------------------------------
+
+# Turns the task scheduler rate limiter on. Default false. Restart: no.
+history.taskSchedulerEnableRateLimiter:
+  - value: true
+
+# Shadow mode: true = measure only, false = enforce. Default true. Restart: no.
+history.taskSchedulerEnableRateLimiterShadowMode:
+  - value: true
+
+# Tasks per second all namespaces together may start, across the history service.
+# Default 0 = falls back to history.taskSchedulerMaxQPS. Restart: no.
+history.taskSchedulerGlobalMaxQPS:
+  - value: 7300
+
+# Tasks per second all namespaces together may start on one history pod.
+# Default 0 = falls back to history.persistenceMaxQPS. Restart: no.
+# Example: 7300 / 3 history pods.
+history.taskSchedulerMaxQPS:
+  - value: 2433
+
+# Tasks per second each namespace may start, across the history service.
+# Default 0 = falls back to history.taskSchedulerNamespaceMaxQPS. Restart: no.
+# Example: 75% of history.taskSchedulerGlobalMaxQPS.
+history.taskSchedulerGlobalNamespaceMaxQPS:
+  - value: 5475
+
+# Tasks per second each namespace may start on one history pod.
+# Default 0 = falls back to history.persistenceNamespaceMaxQPS. Restart: no.
+# Example: 75% of history.taskSchedulerMaxQPS.
+history.taskSchedulerNamespaceMaxQPS:
+  - value: 1825
+
+# -------------------------------------------------------------------------------------
+# 1.6 Visibility persistence limits
+# Per pod, in every service that uses visibility. Default 9000 each. Restart: no.
+# playbooks/production-baseline-dynamic-config.md#37-visibility-persistence-limits
+# -------------------------------------------------------------------------------------
+system.visibilityPersistenceMaxReadQPS:
+  - value: 9000
+system.visibilityPersistenceMaxWriteQPS:
+  - value: 9000
+
+# -------------------------------------------------------------------------------------
+# 1.7 Archival limit
+# Archive requests per second one history pod sends to the archival store.
+# Default 10000. Restart: no.
+# playbooks/production-baseline-dynamic-config.md#38-archival-limit
+# -------------------------------------------------------------------------------------
+history.archivalBackendMaxRPS:
+  - value: 10000
+
+# -------------------------------------------------------------------------------------
+# 1.8 Workflow ID reuse throttling
+# playbooks/production-baseline-dynamic-config.md#39-workflow-id-reuse-throttling
+# -------------------------------------------------------------------------------------
+
+# Refuses a client's start when the current run of the workflow ID started less than
+# history.workflowIdReuseMinimalInterval ago. Default false. Restart: no.
+history.enableWorkflowIdReuseStartTimeValidation:
+  - value: true
+
+# How close together the runs of one workflow ID can be. Default 1s. Restart: no.
+history.workflowIdReuseMinimalInterval:
+  - value: 1s
+
+# How old unused history must be before the history scavenger removes it.
+# Default 60 days. Restart: no.
+worker.historyScannerDataMinAge:
+  - value: 1h
+
+# -------------------------------------------------------------------------------------
+# 1.9 Batch operations
+# Per namespace, set here at the server defaults so an upgrade cannot change them.
+# playbooks/production-baseline-dynamic-config.md#310-batch-operations
+# -------------------------------------------------------------------------------------
+
+# Batch operations running at the same time in one namespace. Default 1. Restart: no.
+frontend.MaxConcurrentBatchOperationPerNamespace:
+  - value: 1
+
+# API calls per second that one batch operation sends (one per workflow). Default 50. Applies to
+# batch operations that start after the change.
+worker.batcherRPS:
+  - value: 50
+
+# API calls one batch operation sends at the same time. Default 5. Applies to batch
+# operations that start after the change.
+worker.batcherConcurrency:
+  - value: 5
+
+# -------------------------------------------------------------------------------------
+# 1.10 Schedules
+# Schedules run as internal workflows on the worker service. The schedules of a namespace share
+# one start limit.
+# Per namespace, set here at the server defaults so an upgrade cannot change them.
+# playbooks/production-baseline-dynamic-config.md#311-schedules
+# -------------------------------------------------------------------------------------
+
+# Workflow starts per second by all schedules of one namespace together. Default 30.
+# Restart: no.
+worker.schedulerNamespaceStartWorkflowRPS:
+  - value: 30
+
+# Internal workers that run the schedules and batch operations of one namespace.
+# Default 1. Restart: no.
+worker.perNamespaceWorkerCount:
+  - value: 1
+
+# -------------------------------------------------------------------------------------
+# 1.11 Worker versioning
+# Limits for worker versioning with worker deployments (on by default from v1.28.0, see
+# system.enableDeploymentVersions in 2.2). All four are per namespace, set here at the
+# server defaults so an upgrade cannot change them. Restart: no.
+# playbooks/production-baseline-dynamic-config.md#312-worker-versioning
+# -------------------------------------------------------------------------------------
+
+# Worker deployments in one namespace. Default 100.
+matching.maxDeployments:
+  - value: 100
+
+# Versions in one worker deployment. Default 100.
+matching.maxVersionsInDeployment:
+  - value: 100
+
+# Task queues in one worker deployment. Default 1000.
+matching.maxTaskQueuesInDeployment:
+  - value: 1000
+
+# Task queues in one version. Default 100.
+matching.maxTaskQueuesInDeploymentVersion:
+  - value: 100
+
+# -------------------------------------------------------------------------------------
+# 1.12 Workflow size and count limits
+# The only workflow size and count limit written here; every other one keeps its default.
+# playbooks/production-baseline-dynamic-config.md#313-workflow-size-and-count-limits
+# -------------------------------------------------------------------------------------
+
+# Updates to one workflow that the server has received and that have not completed yet.
+# Default 10. Per namespace. Restart: no.
+history.maxInFlightUpdates:
+  - value: 10
+
+
+# =====================================================================================
+# TIER 2 — ALWAYS SET
+# =====================================================================================
+
+# -------------------------------------------------------------------------------------
+# 2.1 Cluster scaling and restarts
+# Read when a pod starts or stops. Restart: no.
+# playbooks/production-baseline-dynamic-config.md#42-cluster-scaling-and-restarts
+# -------------------------------------------------------------------------------------
+
+# History: align shard moves to the clock after a membership change. Default 0s.
+history.alignMembershipChange:
+  - value: 0s
+# History: how long a starting history pod waits before it takes shards. Default 0s.
+history.startupMembershipJoinDelay:
+  - value: 5s
+# Matching: align task queue partition moves to the clock after a membership change.
+# Default 0s.
+matching.alignMembershipChange:
+  - value: 10s
+
+# -------------------------------------------------------------------------------------
+# 2.2 APIs and features
+# Every value below is the default of this server release, written out so a server upgrade
+# that changes a default does not change your cluster silently.
+# Each one can be set per namespace (constraints: namespace: 'your-namespace'), except
+# history.enableWorkflowExecutionTimeoutTimer and history.enableTransitionHistory (cluster only).
+# Restart: no. The two worker.* switches are picked up within 10 minutes (the per-namespace
+# worker refresh). A change to one of the two matching.* switches unloads each task queue
+# partition it applies to, and the partition loads again with the new value. Every other
+# switch applies the next time the server uses it.
+# playbooks/production-baseline-dynamic-config.md#41-server-features
+# -------------------------------------------------------------------------------------
+
+# --- APIs ---
+
+# ON by default
+
+# The UpdateWorkflowExecution API (workflow updates).
+frontend.enableUpdateWorkflowExecution:
+  - value: true
+# Updates that return once the update is accepted, without waiting for it to complete.
+frontend.enableUpdateWorkflowExecutionAsyncAccepted:
+  - value: true
+# Schedule APIs (create, describe, update, list schedules).
+frontend.enableSchedules:
+  - value: true
+# The internal per-namespace worker that runs schedule workflows. false = that worker is not
+# started for the namespace, so its workflow-based schedules stop firing until it is turned
+# back on. On multi-cluster setups keep it
+# true on every cluster.
+worker.enableScheduler:
+  - value: true
+# Batch operation APIs (batch signal, cancel, terminate, delete, reset).
+frontend.enableBatcher:
+  - value: true
+# The internal worker that runs batch operations.
+worker.enableNamespaceBatcher:
+  - value: true
+
+# OFF by default — turn on only if you use the feature
+
+# Lets clients send commands to workers. v1.29.0+.
+frontend.WorkerCommandsEnabled:
+  - value: false
+# Workflow rules APIs. v1.28.0+.
+frontend.workflowRulesAPIsEnabled:
+  - value: false
+
+# --- Newer features ---
+
+# ON by default
+
+# Worker versioning (deployment versions) in all services. Default true from v1.28.0.
+system.enableDeploymentVersions:
+  - value: true
+
+# OFF by default — turn on only if you use the feature
+
+# Workers send periodic heartbeats to the server (used by the UI's worker view). v1.28.0+.
+# Default false before v1.30.0, true from v1.30.0.
+frontend.WorkerHeartbeatsEnabled:
+  - value: false
+
+# --- How workflows and activities run ---
+
+# When the SDK asks for it, the first workflow task is returned in the start response,
+# skipping matching. Default changed in v1.29.0: false in v1.28.x, true from v1.29.0.
+system.enableEagerWorkflowStart:
+  - value: true
+
+# When the SDK asks for it, an activity is handed straight to the worker that scheduled it,
+# skipping matching. Default false before v1.32.0, true from v1.32.0. Every baseline file
+# sets it to true.
+system.enableActivityEagerExecution:
+  - value: true
+
+# Applies the parent close policy to child workflows when the parent closes.
+history.enableParentClosePolicy:
+  - value: true
+
+# Turns queries off for a namespace when true.
+system.disallowQuery:
+  - value: false
+
+# Allows resetting a workflow that has running child workflows. v1.27.0+.
+history.allowResetWithPendingChildren:
+  - value: true
+
+# Newer logic for the workflow execution timeout timer. Default false before v1.28.0, true
+# from v1.28.0. Cluster only.
+history.enableWorkflowExecutionTimeoutTimer:
+  - value: true
+
+# The newer task matcher of the matching service, which supports task priorities. v1.28.0+.
+# Default false before v1.31.0, true from v1.31.0. Can be set per task queue.
+matching.useNewMatcher:
+  - value: false
+
+# Fair dispatch of a task queue's tasks across the fairness keys that workflows set. Also
+# turns on the newer task matcher. v1.29.0+. Default false. Can be set per task queue.
+matching.enableFairness:
+  - value: false
+
+# Records history for each state transition. Default false before v1.30.0, true from v1.30.0.
+# Cluster only before v1.30.0.
+history.enableTransitionHistory:
+  - value: false
+
+# -------------------------------------------------------------------------------------
+# 2.3 Cluster background work
+# Today's defaults, written out so a cluster where someone lowered them gets them back.
+# Restart: no, except system.clusterMetadataRefreshInterval, which needs a restart of
+# every service.
+# playbooks/production-baseline-dynamic-config.md#43-cluster-background-work
+# -------------------------------------------------------------------------------------
+
+# History: how often each shard re-reads its queues when there is no new work.
+history.timerProcessorMaxPollInterval:
+  - value: 5m
+history.archivalProcessorMaxPollInterval:
+  - value: 5m
+history.transferProcessorMaxPollInterval:
+  - value: 1m
+history.visibilityProcessorMaxPollInterval:
+  - value: 1m
+history.outboundProcessorMaxPollInterval:
+  - value: 1m
+
+# History: how often each shard saves its progress.
+history.shardUpdateMinInterval:
+  - value: 5m
+
+# History: how often each queue checkpoints and deletes its completed tasks.
+history.timerProcessorUpdateAckInterval:
+  - value: 30s
+history.transferProcessorUpdateAckInterval:
+  - value: 30s
+history.visibilityProcessorUpdateAckInterval:
+  - value: 30s
+history.archivalProcessorUpdateAckInterval:
+  - value: 30s
+history.outboundProcessorUpdateAckInterval:
+  - value: 30s
+
+# Matching: task queue user data refresh, partition ownership check, Nexus endpoint list.
+matching.getUserDataRefresh:
+  - value: 5m
+matching.updateAckInterval:
+  - value: 1m
+matching.nexusEndpointsRefreshInterval:
+  - value: 10s
+
+# Every service: namespace cache and cluster metadata refresh.
+system.namespaceCacheRefreshInterval:
+  - value: 2s
+system.clusterMetadataRefreshInterval:
+  - value: 1m
+
+# -------------------------------------------------------------------------------------
+# 2.4 Metrics: task queue, partition and worker version labels off by default
+# Each label adds metric series for every task queue, partition or worker version.
+# Defaults true. Restart: history no; matching needs a rolling restart after every change.
+# playbooks/production-baseline-dynamic-config.md#44-metric-labels
+# -------------------------------------------------------------------------------------
+metrics.breakdownByTaskQueue:
+  - value: false
+metrics.breakdownByPartition:
+  - value: false
+metrics.breakdownByBuildID:
+  - value: false
+
+
+# =====================================================================================
+# TIER 3 — FEATURE BLOCKS (commented out)
+# Uncomment the blocks that match your setup.
+# =====================================================================================
+
+# -------------------------------------------------------------------------------------
+# 3.1 Multi-cluster replication (XDC)
+# The baseline turns on one more multi-cluster switch here, the handover wait (always on from
+# v1.32.0).
+# playbooks/production-baseline-dynamic-config.md#47-multi-cluster-replication
+# -------------------------------------------------------------------------------------
+# Tiered processing of replication tasks. Must be the SAME value on every cluster.
+# Default false. Restart: no.
+# history.EnableReplicationTaskTieredProcessing:
+#   - value: true
+#
+# During a handover, requests for the namespace wait instead of failing with an Unavailable
+# error. Default false. v1.28.0+. Restart: no.
+# system.enableNamespaceHandoverWait:
+#   - value: true
+
+# -------------------------------------------------------------------------------------
+# 3.2 Dual visibility (secondary visibility store)
+# Needs a secondary store in static config.
+# playbooks/production-baseline-dynamic-config.md#48-dual-visibility
+# -------------------------------------------------------------------------------------
+# Exactly "off", "on" or "dual"; any other value stops every visibility write.
+# Never add a namespace constraint. Default "off". Restart: no.
+# system.secondaryVisibilityWritingMode:
+#   - value: "dual"
+
+# -------------------------------------------------------------------------------------
+# 3.3 Task queue partitions for one busy (or one idle) task queue
+# Default 4. Restart: no.
+# playbooks/production-baseline-dynamic-config.md#45-task-queue-partitions-in-the-matching-service
+# -------------------------------------------------------------------------------------
+# matching.numTaskqueueReadPartitions:
+#   - value: 8
+#     constraints:
+#       namespace: 'your-namespace'
+#       taskQueueName: 'your-task-queue'
+#       taskType: Activity
+# matching.numTaskqueueWritePartitions:
+#   - value: 8
+#     constraints:
+#       namespace: 'your-namespace'
+#       taskQueueName: 'your-task-queue'
+#       taskType: Activity
+
+# -------------------------------------------------------------------------------------
+# 3.4 Many namespaces
+# Turns the per-namespace system worker off for a namespace that does not need it.
+# Replace the worker.perNamespaceWorkerCount entry in 1.10 with the block below.
+# playbooks/production-baseline-dynamic-config.md#rec-per-namespace-worker-off
+# -------------------------------------------------------------------------------------
+# worker.perNamespaceWorkerCount:
+#   - value: 1
+#   - value: 0
+#     constraints:
+#       namespace: 'namespace-without-schedules'
+
+# -------------------------------------------------------------------------------------
+# 3.5 Protect production namespaces from deletion (v1.27.0+; leave out of the v1.26 file)
+# Names are matched exactly. Default: empty list. Restart: no.
+# playbooks/production-baseline-dynamic-config.md#46-namespace-deletion-protection
+# -------------------------------------------------------------------------------------
+# worker.protectedNamespaces:
+#   - value:
+#       - 'your-production-namespace'
+
+# -------------------------------------------------------------------------------------
+# 3.6 Frontend pod shutdown (commented out)
+# Only behind a load balancer that checks the gRPC health of each frontend pod.
+# Default 0s. Restart: no.
+# playbooks/production-baseline-dynamic-config.md#42-cluster-scaling-and-restarts
+# -------------------------------------------------------------------------------------
+# frontend.shutdownFailHealthCheckDuration:
+#   - value: 10s
+
+
+# =====================================================================================
+# TIER 4 — EMERGENCY SETTINGS (commented out)
+# Use only while fixing the problem named, then put the default back.
+# playbooks/production-baseline-dynamic-config.md#49-troubleshooting
+# =====================================================================================
+
+# Archival backend outage that lasts. Defaults 20 and 512. Restart: no.
+# history.archivalProcessorMaxPollRPS:
+#   - value: 1
+# history.archivalProcessorSchedulerWorkerCount:
+#   - value: 0
+
+# Visibility store failing writes for more than about an hour. Default 70. Restart: no.
+# history.TaskDLQUnexpectedErrorAttempts:
+#   - value: 500
+
+# Hot shard that has fallen far behind: log the lagging shards. Default false. Restart: no.
+# history.emitShardLagLog:
+#   - value: true
+
+# Task cleanup stalled in one namespace. Default high 10, low 9, preemptable 1.
+# history.timerProcessorSchedulerActiveRoundRobinWeights:
+#   - value:
+#       high: 10
+#       low: 9
+#       preemptable: 1
+#   - value:
+#       high: 10
+#       low: 9
+#       preemptable: 5
+#     constraints:
+#       namespace: 'your-namespace'
+
+# Namespace deletion that makes no progress: lower in steps. Default 100. Restart: no.
+# frontend.deleteNamespaceDeleteActivityRPS:
+#   - value: <lower than 100>
+
+# Standby cluster catching up too slowly, with tiered processing on: raise in steps.
+# Default 100. Restart: no.
+# history.ReplicationStreamSenderHighPriorityQPS:
+#   - value: <higher than 100>
+
+# Failed API calls in one namespace that need investigating. Default false. Restart: no.
+# system.logAllReqErrors:
+#   - value: true
+#     constraints:
+#       namespace: 'your-namespace'

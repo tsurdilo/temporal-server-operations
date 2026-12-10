@@ -172,6 +172,8 @@ component: frontend | history | persistence | server
 | 86 | [History Database Calls Rejected](./runbooks/86-history-database-calls-rejected.md) | history | [History Rejected Database Calls Total by Scope](../../dashboards/server/temporal-server-readme.md) | 10m |
 | 87 | [History Write-Reject Loop](./runbooks/87-history-write-reject-loop.md) | history | [Write-Reject Loop Indicator (cleared / cache miss)](../../dashboards/server/temporal-server-readme.md) | 10m |
 | 91 | [Task Row Cleanup Failing](./runbooks/91-task-row-cleanup-failing.md) | history | [Task Row Cleanup Failures by Category](../../dashboards/server/temporal-server-readme.md) | 10m |
+| 94 | [History Pod Has Shards but Gets No Requests](./runbooks/94-history-pod-shards-no-requests.md) | history | [History Pods With Shards but No Requests](../../dashboards/server/history-health-dashboard-readme.md#6-history-pods-that-frontend-cannot-reach) | 5m |
+| 95 | [Frontend Cannot Reach a History Pod](./runbooks/95-frontend-cannot-reach-history-pod.md) | history | [History Pods Frontend Cannot Reach (Health Poller)](../../dashboards/server/history-health-dashboard-readme.md#6-history-pods-that-frontend-cannot-reach) | 1m |
 
 ---
 
@@ -185,6 +187,7 @@ that is specific to the cluster.
 | 55 | [Activity Heartbeat Timeouts](./runbooks/55-activity-heartbeat-timeouts.md) | history | [Activity Heartbeat Timeout (Every Attempt)](../../dashboards/server/temporal-server-readme.md) | 10m |
 | 92 | [Namespace Deletion Failed](./runbooks/92-namespace-deletion-failed.md) | worker | [Namespace Deletions Failed](../../dashboards/server/temporal-server-readme.md) | 5m |
 | 93 | [Replication Stream Status Messages Stopped](./runbooks/93-replication-stream-status-messages-stopped.md) | history | [Replication Streams Received from Each Remote Cluster](../../dashboards/server/temporal-server-readme.md) | 10m |
+| 96 | [Dynamic Config File Failed to Load](./runbooks/96-dynamic-config-load-failure.md) | server | [Dynamic Config Load Failures by Pod](../../dashboards/server/temporal-server-readme.md) | 0s |
 
 ---
 
@@ -227,6 +230,8 @@ All thresholds and `for` durations are starting points based on Temporal's defau
 | 34j | `dd_shard_io_semaphore_latency` p99 > 20s | Half the 40s deadlock detector timeout (10s DB op + 30s grace, from source) — fires early enough to act before 34f |
 | 38 | p99 timer lag > 30s | Planning doc threshold |
 | 57 | Pollers < 1 per namespace | Zero workers |
+| 94 | A pod owns shards and got no requests in 5m, while another history pod did | Binary; the second condition keeps it off a cluster with no history traffic at all |
+| 95 | Poller reports the frontend could not reach a pod | Binary; needs server v1.31.0 or later and the health poller exporting its per-pod results |
 | 87 | cleared/miss ratio > 5 **and** `PersistenceLimit` rejections > 10/s | Measured: ratio 5.1-18.2 in a deliberately induced loop, below 1 when healthy; the rejection gate keeps it off idle clusters |
 
 ---
@@ -241,4 +246,4 @@ Each alert has a runbook in [runbooks/](./runbooks/). Runbook content (triage st
 
 - [Alert Planning Document](./planning.md) — full alert inventory, design decisions, PromQL reference
 - [Temporal Server Dashboard README](../../dashboards/server/temporal-server-readme.md)
-- [Temporal Dynamic Config Reference](../../../dynamic-config/README.md)
+- [Baseline Dynamic Config for Production Clusters](../../../dynamic-config/README.md)

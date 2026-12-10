@@ -1106,4 +1106,4 @@ The following metrics were considered and explicitly excluded from the alert inv
 - [Temporal SDK Java Micrometer Dashboard README](../../dashboards/sdk/temporal-sdk-java-micrometer-readme.md)
 - [Temporal Server Dashboard README](../../dashboards/server/temporal-server-readme.md)
 - [Temporal Server Alerts](../server/README.md)
-- [Temporal Dynamic Config Reference](../../../dynamic-config/README.md)
+- [Baseline Dynamic Config for Production Clusters](../../../dynamic-config/README.md)

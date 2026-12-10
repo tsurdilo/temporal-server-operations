@@ -173,4 +173,4 @@ Each Essential Set alert has a runbook in [runbooks/](./runbooks/) with triage s
 - [Temporal SDK Java OTel Dashboard README](../../dashboards/sdk/temporal-sdk-java-otel-readme.md)
 - [Temporal SDK Core Dashboard README](../../dashboards/sdk/temporal-sdk-core-readme.md)
 - [Temporal Server Alerts](../server/README.md)
-- [Temporal Dynamic Config Reference](../../../dynamic-config/README.md)
+- [Baseline Dynamic Config for Production Clusters](../../../dynamic-config/README.md)

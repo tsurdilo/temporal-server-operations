@@ -10,8 +10,11 @@
 #     on every line marked DATASOURCE below.
 #   - temporal-server.json dashboard imported (UID: temporal-overview-v1)
 #     Dashboard panel links will not resolve without it.
+#   - history-health-dashboard.json imported (UID: temporal-history-health-v1)
+#     for alerts 94 and 95. Alert 95 also needs the DeepHealthCheck poller
+#     exporting its per-pod results (see playbooks/history-host-health.md).
 #
-# This file covers the Essential Alert Set (27 alerts).
+# This file covers the Essential Alert Set (29 alerts).
 # See alerts-index.md for the full alert inventory, and planning.md for design decisions.
 
 apiVersion: 1
@@ -2446,6 +2449,228 @@ groups:
 
 
         Runbook: https://github.com/tsurdilo/temporal-metrics/blob/main/observability/alerts/server/runbooks/93-replication-stream-status-messages-stopped.md
+
+        '
+    isPaused: false
+  - uid: temporal-alert-094
+    title: 'Temporal: History Pod Has Shards but Gets No Requests'
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: Prometheus  # DATASOURCE — change to match your Prometheus datasource name or UID
+      model:
+        editorMode: code
+        expr: max by (instance) (numshards_gauge{service_name="history"} > 0 unless on (instance) (sum by (instance) (rate(service_requests{service_name="history"}[5m])) > 0)) and on () (count(sum by (instance) (rate(service_requests{service_name="history"}[5m])) > 0) > 0)
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+        refId: A
+    - refId: B
+      datasourceUid: __expr__
+      model:
+        type: reduce
+        reducer: last
+        expression: A
+        datasource: &id094
+          type: __expr__
+          uid: __expr__
+        refId: B
+        settings:
+          mode: dropNN
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        type: threshold
+        expression: B
+        datasource: *id094
+        refId: C
+        conditions:
+        - evaluator:
+            params:
+            - 0
+            type: gt
+          operator:
+            type: and
+          query:
+            params:
+            - C
+          reducer:
+            params: []
+            type: last
+          type: query
+    noDataState: OK
+    execErrState: Error
+    for: 5m
+    labels:
+      severity: critical
+      service: temporal
+      component: history
+    annotations:
+      __dashboardUid__: temporal-history-health-v1
+      __panelId__: '73'
+      summary: 'Temporal: history pod {{ $labels.instance }} owns {{ $values.B.Value }} shards but has received no requests for 5 minutes'
+      description: 'A history pod owns shards but no request has reached it for 5 minutes, while other history pods are getting requests. The most likely reason is that the frontend cannot reach it: every call for a workflow on its shards fails.
+
+
+        It only fires while at least one other history pod is getting requests. On a cluster with very little traffic and no health poller, a reachable pod can also see no requests for 5 minutes; running the health poller removes that case.
+
+
+        Playbook: https://github.com/tsurdilo/temporal-metrics/blob/main/playbooks/history-host-health.md
+
+
+        Runbook: https://github.com/tsurdilo/temporal-metrics/blob/main/observability/alerts/server/runbooks/94-history-pod-shards-no-requests.md
+
+        '
+    isPaused: false
+  - uid: temporal-alert-095
+    title: 'Temporal: Frontend Cannot Reach a History Pod'
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 300
+        to: 0
+      datasourceUid: Prometheus  # DATASOURCE — change to match your Prometheus datasource name or UID
+      model:
+        editorMode: code
+        expr: max by (host) (temporal_health_poller_history_host_unreachable)
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+        refId: A
+    - refId: B
+      datasourceUid: __expr__
+      model:
+        type: reduce
+        reducer: last
+        expression: A
+        datasource: &id095
+          type: __expr__
+          uid: __expr__
+        refId: B
+        settings:
+          mode: dropNN
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        type: threshold
+        expression: B
+        datasource: *id095
+        refId: C
+        conditions:
+        - evaluator:
+            params:
+            - 0
+            type: gt
+          operator:
+            type: and
+          query:
+            params:
+            - C
+          reducer:
+            params: []
+            type: last
+          type: query
+    noDataState: OK
+    execErrState: Error
+    for: 1m
+    labels:
+      severity: critical
+      service: temporal
+      component: history
+    annotations:
+      __dashboardUid__: temporal-history-health-v1
+      __panelId__: '74'
+      summary: 'Temporal: the frontend cannot reach history pod {{ $labels.host }}'
+      description: 'The health poller asked the frontend to check every history pod, and the frontend could not reach the pod in the host label. Every call for a workflow on that pod''s shards fails while this lasts.
+
+
+        Needs server v1.31.0 or later and the health poller from the playbook, exporting its per-pod results. Without either there is no data and the alert never fires; alert 94 covers the same case from server metrics alone, a few minutes later.
+
+
+        Playbook: https://github.com/tsurdilo/temporal-metrics/blob/main/playbooks/history-host-health.md
+
+
+        Runbook: https://github.com/tsurdilo/temporal-metrics/blob/main/observability/alerts/server/runbooks/95-frontend-cannot-reach-history-pod.md
+
+        '
+    isPaused: false
+  - uid: temporal-alert-096
+    title: 'Temporal: Dynamic Config File Failed to Load'
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: Prometheus  # DATASOURCE — change to match your Prometheus datasource name or UID
+      model:
+        editorMode: code
+        expr: max by (instance) (max_over_time(dynamic_config_update_failure[10m]))
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+        refId: A
+    - refId: B
+      datasourceUid: __expr__
+      model:
+        type: reduce
+        reducer: last
+        expression: A
+        datasource: &id096
+          type: __expr__
+          uid: __expr__
+        refId: B
+        settings:
+          mode: dropNN
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        type: threshold
+        expression: B
+        datasource: *id096
+        refId: C
+        conditions:
+        - evaluator:
+            params:
+            - 0
+            type: gt
+          operator:
+            type: and
+          query:
+            params:
+            - C
+          reducer:
+            params: []
+            type: last
+          type: query
+    noDataState: OK
+    execErrState: Error
+    for: 0s
+    labels:
+      severity: warning
+      service: temporal
+      component: server
+    annotations:
+      __dashboardUid__: temporal-overview-v1
+      __panelId__: '3501'
+      summary: 'Temporal: pod {{ $labels.instance }} failed to load the dynamic config file in the last 10 minutes'
+      description: 'A pod failed to load the dynamic config file at least once in the last 10 minutes, and keeps using the dynamic config values it loaded before.
+
+
+        A broken file sets dynamic_config_update_failure to 1 for only one poll of the file, so this alert resolves on its own about 10 minutes later even while the file is still broken. A missing or unreadable file keeps it firing until the file is back. Warnings never fire it.
+
+
+        It never fires before v1.31.0 or with a custom dynamic config client. There, alert on the ERROR log line "Unable to update dynamic config." instead.
+
+
+        Playbook: https://github.com/tsurdilo/temporal-metrics/blob/main/playbooks/production-baseline-dynamic-config.md#rec-alert-dynamic-config-load-failure
+
+
+        Runbook: https://github.com/tsurdilo/temporal-metrics/blob/main/observability/alerts/server/runbooks/96-dynamic-config-load-failure.md
 
         '
     isPaused: false

@@ -128,9 +128,11 @@ Operators who want focused coverage without implementing the full alert inventor
 | 79 | Shard Ownership Loss Persisting | 8 — Shard Movement | Persistence Errors Total by Operation | 77 | Sustained `ShardOwnershipLostError` on `UpdateShard` — an ownership loss that isn't recovering (queries the typed error metric, excluded from the generic error rate). Typically co-fires with 78. |
 | 80 | History Task DLQ Stranding | 8 — Shard Movement | Dead-Lettered Tasks — Execution-Stranding | 2202 | Execution-stranding history tasks (activity retry/timeout, activity/WFT dispatch) being dead-lettered under a prolonged DB outage — not auto-retried, so executions strand until redriven. DB-agnostic. |
 | 81 | Archival Backend Failing | 8a — Archival Health | Archival Attempt Error Rate | 2211 | Sustained archival backend errors (`archiver_archive_latency`, status=err) — the earliest archival-outage signal, ~1h before DLQ pressure begins. |
+| 94 | History Pod Has Shards but Gets No Requests | 0 — History Host Health | History Pods With Shards but No Requests (History Host Health dashboard `temporal-history-health-v1`) | 73 | A pod owns shards but no request reaches it while others get requests — the frontend most likely cannot reach it, and every call for its shards fails. Server metrics only. |
+| 95 | Frontend Cannot Reach a History Pod | 0 — History Host Health | History Pods Frontend Cannot Reach (Health Poller) (`temporal-history-health-v1`) | 74 | The health poller reports the frontend could not reach a pod — the earliest signal for the same case. Needs server v1.31.0 or later and the poller exporting its per-pod results. |
 | 82 | History Task DLQ Write Failures | 8a — Archival Health | History Task DLQ Writes & Write Failures | 2213 | `task_dlq_failures` — DLQ writes themselves failing; the database can't even accept DLQ writes (active distress), often driven by a sustained archival outage (81). |
 
-> **Dashboard UID for all panel links:** `temporal-overview-v1` (except 34j → `temporal-shard-io-v1`)
+> **Dashboard UID for all panel links:** `temporal-overview-v1` (except 34j → `temporal-shard-io-v1`, 94 and 95 → `temporal-history-health-v1`)
 
 ---
 
@@ -150,6 +152,8 @@ Operators who want focused coverage without implementing the full alert inventor
 |---|---|---|---|---|
 | 0a | History Pod Disappeared | 🔴 Critical | Fleet Size Change | `clamp_min(max_over_time(count(host_health{service_name="history"})[1h:1m]) - (count(host_health{service_name="history"}) or vector(0)), 0) >= 1` — fires when any pod stops emitting `host_health` compared to the fleet baseline seen in the last hour. A stopped or crashed pod goes absent rather than reporting NOT_SERVING, so this alert is required to catch pod loss. |
 | 0b | History Pod Degraded | 🔴 Critical | Pods NOT_SERVING | `sum(clamp_max(host_health{service_name="history"} == 2, 1)) >= 1` — fires when any pod is actively reporting NOT_SERVING. Covers persistence/RPC threshold breaches and gRPC health failures past the 60s init window. |
+| 94 | History Pod Has Shards but Gets No Requests | 🔴 Critical | History Pods With Shards but No Requests (Last 5 Minutes) | A pod owns shards and got no requests in 5m while another history pod did. See alerts-index.md for the exact rule. |
+| 95 | Frontend Cannot Reach a History Pod | 🔴 Critical | History Pods Frontend Cannot Reach (Health Poller) | `max by (host) (temporal_health_poller_history_host_unreachable) > 0` — needs server v1.31.0 or later and the health poller exporting its per-pod results. |
 | 0c | Metric Freshness Stale | 🔴 Critical | Metric Freshness | `time() - max(timestamp(host_health{service_name="history"})) > 120` — fires when `host_health` hasn't been updated in 120 seconds. Means the poller can't reach the frontend or the frontend is down. No `host_health` data from a running poller is itself a health signal. |
 
 > **Note on alert 0a vs 0b**: these cover two distinct failure modes. A pod that crashes or is killed stops emitting `host_health` entirely — it will never appear as NOT_SERVING. A pod that is running but degraded (persistence latency, RPC errors, gRPC health not SERVING past init window) will emit `host_health = 2`. Both alerts are required; neither subsumes the other.
@@ -405,9 +409,9 @@ Runbook: `runbooks/59a-visibility-store-write-errors.md`
 
 | Severity | Count |
 |---|---|
-| 🔴 Critical | 45 |
+| 🔴 Critical | 47 |
 | ⚠️ Warning | 49 |
-| **Total** | **94** |
+| **Total** | **96** |
 
 > Counts include dual visibility store alerts 59a–59c (implemented 2026-06-11).
 
@@ -416,4 +420,4 @@ Runbook: `runbooks/59a-visibility-store-write-errors.md`
 ## Related Resources
 
 - [Temporal Server Dashboard README](../../dashboards/server/temporal-server-readme.md)
-- [Temporal Dynamic Config Reference](../../../dynamic-config/README.md)
+- [Baseline Dynamic Config for Production Clusters](../../../dynamic-config/README.md)

@@ -11,7 +11,7 @@ Complete reference for all server alert definitions. Includes both implemented a
 
 Sections 0–19 below are all in `temporal-server-alerts.yaml`. Section 20 is in `temporal-failover-alerts.yaml`.
 
-> **Essential Set:** A curated subset of 27 alerts has been selected for deployment from `temporal-server-alerts.yaml`. See [README.md](./README.md) for setup instructions and runbook links.
+> **Essential Set:** A curated subset of 29 alerts has been selected for deployment from `temporal-server-alerts.yaml`. See [README.md](./README.md) for setup instructions and runbook links.
 > **Planning document:** See [planning.md](./planning.md) for design decisions and the full working notes.
 
 > **Tuning note:** All thresholds and `for` durations documented here are baselines — calibrated starting points that should work well for most production deployments. Different workloads, cluster sizes, and SLO requirements will need different values. The `for` duration controls how long a condition must hold continuously before the alert fires: shorter values catch problems faster at the cost of more noise from transient spikes; longer values reduce false positives but delay detection. Treat every value here as a starting point and adjust to your environment.
@@ -27,7 +27,7 @@ Sections 0–19 below are all in `temporal-server-alerts.yaml`. Section 20 is in
 
 ## Table of Contents
 
-- [Section 0 — History Host Health](#section-0--history-host-health) (#0a, #0b, #0b-critical, #0c)
+- [Section 0 — History Host Health](#section-0--history-host-health) (#0a, #0b, #0b-critical, #0c, #94, #95)
 - [Section 1 — Cluster Throughput](#section-1--cluster-throughput) (#1–#6)
 - [Section 2 — Shard and Workflow Lock Latencies](#section-2--shard-and-workflow-lock-latencies) (#7–#10)
 - [Section 3 — Persistence](#section-3--persistence) (#11–#18, #89)
@@ -40,6 +40,7 @@ Sections 0–19 below are all in `temporal-server-alerts.yaml`. Section 20 is in
 - [Section 8b — History Scavenger](#section-8b--history-scavenger) (#90)
 - [Section 8c — History Task Cleanup](#section-8c--history-task-cleanup) (#91)
 - [Section 8d — Namespace Deletion](#section-8d--namespace-deletion) (#92)
+- [Section 8e — Dynamic Config](#section-8e--dynamic-config) (#96)
 - [Section 9 — Shard Queue Health](#section-9--shard-queue-health) (#34a–#34j)
 - [Section 10 — History Timer Task Info](#section-10--history-timer-task-info) (#35–#39)
 - [Section 11 — Workflow Stats](#section-11--workflow-stats) (#40–#41)
@@ -57,7 +58,7 @@ Sections 0–19 below are all in `temporal-server-alerts.yaml`. Section 20 is in
 ## Section 0 — History Host Health
 
 > **Dashboard:** [Temporal History Host Health Dashboard](../../dashboards/server/history-health-dashboard.json) (`history-health-dashboard.json`) — **not** the main Temporal Server Dashboard. This is the only section that references the companion health dashboard.
-> **Metric:** `host_health` — emitted only when an external poller calls `AdminHandler.DeepHealthCheck` on the frontend, which fans out to each history pod.
+> **Metric:** `host_health` — emitted only when an external poller calls `AdminHandler.DeepHealthCheck` on the frontend, which fans out to each history pod. Alerts 94 and 95 use other metrics, listed on each.
 
 ### Alert 0a — History Pod Disappeared
 
@@ -87,6 +88,8 @@ Fires when any pod is reporting `NOT_SERVING` (`host_health == 2`). This is the 
 
 Covers persistence/RPC threshold breaches (checks 2–5) and the degenerate case where the pod's in-process health component errors (check 1a). Note: `host_health == 3` (DECLINED_SERVING — pod starting up or shutting down) is intentionally excluded to avoid noise during normal rolling restarts.
 
+**By server release:** on v1.28.x the gauge never records `2`, so 0b never fires there. From v1.32.0 a history pod never records `3`. A pod that is still not ready 60 seconds after it starts records `2`, so 0b can fire during a normal restart. See [How `host_health` differs by server release](../../../playbooks/history-host-health.md#how-host_health-differs-by-server-release).
+
 ---
 
 ### Alert 0b-critical — History Fleet Majority Degraded (Critical)
@@ -114,6 +117,47 @@ Fires when more than 50% of history pods are reporting `NOT_SERVING`. At this po
 **Condition:** `time() - max(timestamp(host_health{service_name="history"})) > 120`
 
 Fires when `host_health` hasn't been updated in 120 seconds. Means the external poller cannot reach the frontend, or the frontend is down. Absence of data from a running poller is itself a health signal.
+
+---
+
+### Alert 94 — History Pod Has Shards but Gets No Requests
+
+| Field | Value |
+|---|---|
+| Status | ✅ Essential Set |
+| UID | `temporal-alert-094` |
+| Severity | critical |
+| Panel | History Pods With Shards but No Requests (Last 5 Minutes) (73) |
+| `for` | 5m |
+| `noDataState` | OK |
+
+**Condition:**
+```promql
+max by (instance) (numshards_gauge{service_name="history"} > 0 unless on (instance) (sum by (instance) (rate(service_requests{service_name="history"}[5m])) > 0))
+  and on () (count(sum by (instance) (rate(service_requests{service_name="history"}[5m])) > 0) > 0)
+```
+
+A history pod owns shards but got no requests for 5 minutes while another history pod did. The most likely reason is that the frontend cannot reach it, so every call for a workflow on its shards fails. Uses server metrics only. On a cluster with very little traffic and no health poller it can fire for a reachable pod. See the [runbook](./runbooks/94-history-pod-shards-no-requests.md) and the [History Host Health playbook](../../../playbooks/history-host-health.md).
+
+---
+
+### Alert 95 — Frontend Cannot Reach a History Pod
+
+| Field | Value |
+|---|---|
+| Status | ✅ Essential Set |
+| UID | `temporal-alert-095` |
+| Severity | critical |
+| Panel | History Pods Frontend Cannot Reach (Health Poller) (74) |
+| `for` | 1m |
+| `noDataState` | OK |
+
+**Condition:**
+```promql
+max by (host) (temporal_health_poller_history_host_unreachable) > 0
+```
+
+The health poller's DeepHealthCheck reported that the frontend could not reach a history pod. The earliest signal for this case. The metric comes from the health poller, not the server, and needs server v1.31.0 or later: without the poller exporting its per-pod results, or on an earlier server, the alert never fires, and alert 94 is the fallback. See the [runbook](./runbooks/95-frontend-cannot-reach-history-pod.md) and the [History Host Health playbook](../../../playbooks/history-host-health.md).
 
 ---
 
@@ -924,6 +968,38 @@ If no success follows, the deletion has stopped and nothing will restart it. The
 
 ---
 
+## Section 8e — Dynamic Config
+
+> **Dashboard panel:** Dynamic Config Load Failures by Pod (panel 3501)
+> **Metric:** `dynamic_config_update_failure`
+> **Component:** server
+
+### Alert 96 — Dynamic Config File Failed to Load
+
+| Field | Value |
+|---|---|
+| Status | Documented — **not in the Essential Set** (needs v1.31.0 or later and the file-based dynamic config client) |
+| UID | `temporal-alert-096` |
+| Severity | warning |
+| Panel | Dynamic Config Load Failures by Pod (3501) |
+| `for` | 0s |
+| `noDataState` | OK |
+
+**Condition:**
+```promql
+max by (instance) (max_over_time(dynamic_config_update_failure[10m])) > 0
+```
+
+**What firing means.** A pod failed to load the dynamic config file at least once in the last 10 minutes and keeps using the dynamic config values it loaded before. A broken file, such as one with a key written twice, sets the metric to `1` for only one poll of the file (`dynamicConfigClient.pollInterval`) and then back to `0` while the file is still broken, so the alert looks back 10 minutes and resolves on its own about 10 minutes later. A missing or unreadable file keeps the metric at `1` and the alert firing until the file is back. Measured on a test cluster (v1.32.3): one broken edit read `1` for one 30-second poll and `0` after; a deleted file read `1` on every poll.
+
+**What it does not tell you.** Resolving does not mean the file loaded: check the pod log for `Updated dynamic config`. Warnings, such as an unregistered key or a value of the wrong type, never fire it. The one-poll spike can be missed when Prometheus scrapes less often than the pod polls the file. Before v1.31.0 and with a custom dynamic config client the metric does not exist; alert on the ERROR log line `Unable to update dynamic config.` there.
+
+**Why it's not in the Essential Set:** the metric exists only from v1.31.0 and only with the file-based dynamic config client.
+
+**Playbook:** [Production Dynamic Config — Baseline](../../../playbooks/production-baseline-dynamic-config.md#rec-alert-dynamic-config-load-failure)
+
+---
+
 ## Section 9 — Shard Queue Health
 
 > **Dashboard panels:** Immediate Queue Lag per Pod (panel 2109), Scheduled Queue Lag per Pod, DB Pool Refresh Failure Rate per Pod, Suspected Deadlocks per Pod (panel 2113), Task Scheduler Latency per Operation, Task Scheduler Throttled Rate per Operation
@@ -1382,6 +1458,8 @@ A partition's oldest backlog task has stayed older than the threshold for the wh
 
 **Condition:** Task backlog exceeds 1,000 tasks for any namespace + task type.
 
+**Needs the task queue metric labels.** The backlog is reported only where `metrics.breakdownByTaskQueue` and `metrics.breakdownByPartition` are both on, and the [production baseline](../../../playbooks/production-baseline-dynamic-config.md#44-metric-labels) turns both off. Where they are off, this alert can never fire. After changing either one, the backlog reads wrong until every matching pod has restarted.
+
 ---
 
 ### Alert 51 — Task Backlog Critical
@@ -1393,6 +1471,8 @@ A partition's oldest backlog task has stayed older than the threshold for the wh
 | Panel | Approximate Task Backlog |
 
 **Condition:** Task backlog exceeds 2,000 tasks.
+
+**Needs the task queue metric labels.** The backlog is reported only where `metrics.breakdownByTaskQueue` and `metrics.breakdownByPartition` are both on, and the [production baseline](../../../playbooks/production-baseline-dynamic-config.md#44-metric-labels) turns both off. Where they are off, this alert can never fire. After changing either one, the backlog reads wrong until every matching pod has restarted.
 
 ---
 
@@ -2213,17 +2293,17 @@ Counted from the entries in this file.
 
 | Status | Count |
 |---|---|
-| ✅ Implemented | 36 |
-| 📋 Planned | 84 |
-| **Total** | **120** |
+| ✅ Implemented | 43 |
+| 📋 Planned | 83 |
+| **Total** | **126** |
 
 | Severity | Implemented | Planned | Total |
 |---|---|---|---|
-| 🔴 Critical | 27 | 31 | 58 |
-| ⚠️ Warning | 9 | 53 | 62 |
-| **Total** | **36** | **84** | **120** |
+| 🔴 Critical | 30 | 31 | 61 |
+| ⚠️ Warning | 13 | 52 | 65 |
+| **Total** | **43** | **83** | **126** |
 
-Of the 36 implemented entries, **27 ship in `temporal-server-alerts.yaml`** and **9 in
+Of the 43 implemented entries, **34 ship in `temporal-server-alerts.yaml`** and **9 in
 `temporal-failover-alerts.yaml`** — one entry per rule in both files, with no rule undocumented and
 no entry claiming a rule that does not exist.
 

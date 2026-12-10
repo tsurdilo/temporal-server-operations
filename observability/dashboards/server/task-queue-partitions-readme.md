@@ -6,7 +6,7 @@ It shows metrics for the **single task queue you are focusing on** (`$namespace`
 
 > **Compatibility:** Temporal Server v1.20+ · Grafana 9.0+ · Prometheus. The `physical_approximate_backlog_*` panels require **v1.31.0+** (empty on older versions — use the approximate panels instead). The **Server-Managed Partitions and Backlog Routing** row (Row 5) requires **v1.32.0+**.
 
-> **Current version:** v1.5.0 — see [CHANGELOG](./task-queue-partitions-changelog.md)
+> **Current version:** v1.6.1 — see [CHANGELOG](./task-queue-partitions-changelog.md)
 
 The matching playbook is at [`playbooks/change-task-queue-partitions.md`](../../../playbooks/change-task-queue-partitions.md).
 
@@ -64,6 +64,11 @@ metrics.breakdownByTaskQueue:
 
 Disabling **either** flag turns off the per-task-queue backlog gauges entirely. If a panel is unexpectedly empty, check these first.
 
+**Restart the matching pods after changing either flag.** A matching pod sets these labels when it loads a task queue partition, and a task queue that workers keep polling stays loaded until the matching pod restarts or the partition moves to another matching pod. Until every matching pod has restarted (one at a time):
+
+- after turning the flags **off**, the backlog panels keep the last backlog value of each partition as a flat line that no longer changes;
+- after turning the flags **on**, a partition that loaded while they were off reports its backlog without the task queue name (`taskqueue="__omitted__"`, `partition="__normal__"`), so it does not appear under this queue in `$taskqueue`, and several such partitions on one matching pod overwrite each other's value.
+
 ---
 
 ## Template Variables
@@ -107,9 +112,8 @@ Per-partition backlog depth and age — one series per partition index.
 | Panel | Metric | What it measures |
 |---|---|---|
 | **Async Match Latency by Partition** | `asyncmatch_latency` (`$p`) | Time from task creation to worker pickup on the async/backlog path, per partition |
-| **Dispatch Rate-Limiting by Partition (opt-in)** | `poller_scale_decision{reason="rate_limited"}` | Rate at which the per-partition dispatch cap (`admin.matchingNamespaceTaskqueueToPartitionDispatchRate`, 1,000/s) is throttling dispatch, per partition — the priority matcher's path-1 (sync match / dispatch) saturation signal |
 
-> **The Dispatch Rate-Limiting panel is opt-in and empty by default.** It reads `poller_scale_decision`, which matching emits **only when `matching.enablePollerScalingDecisionMetrics` is enabled** (default off). When the per-partition dispatch cap throttles dispatch, matching records a poller-autoscaling decision tagged `reason="rate_limited"`; a non-zero rate means the partition is hitting that cap. This is the priority matcher's stand-in for the classic-only `sync_throttle_count` (a dedicated Sync Throttle panel was removed in v1.0.2 because it's classic-only) — on the **classic** matcher, watch `sync_throttle_count` instead. Because the dispatch limiter caps both sync match and backlog dispatch, treat this as a dispatch-cap signal rather than sync-match-specifically.
+> **No panel shows dispatch rate limiting.** No released server version emits a metric for it on the default priority matcher. To check whether a task queue's rate limit holds it back, see the playbook's [Recommendations: before you increase](../../../playbooks/change-task-queue-partitions.md#recommendations-before-you-increase).
 
 > **How to read this row** — the sync-match (path 1) throughput ceiling and how to tell it apart from the other ceilings: see the playbook's [When to Increase Partitions](../../../playbooks/change-task-queue-partitions.md#when-to-increase-partitions).
 
@@ -169,7 +173,6 @@ Not every panel can be split by partition — some metrics don't carry a `partit
 - Physical Backlog Count
 - Tasks Added
 - Async Match Latency
-- Dispatch Rate-Limiting (opt-in — needs `matching.enablePollerScalingDecisionMetrics`)
 - Task Write Throttle Count / Latency
 - Waiting Worker Polls (v1.32.0+)
 

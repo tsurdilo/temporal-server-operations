@@ -1,5 +1,32 @@
 # Changelog — Temporal History Host Health Dashboard
 
+## v1.4.1 — 2026-12-10
+
+### Changed
+- **History Pods Frontend Cannot Reach (Health Poller) (74)**: description says it needs server v1.31.0 or later, and that the pod's own `host_health` does not change.
+
+### Documentation
+- Readme row 6 and "Per-pod results from the poller" updated to match.
+
+## v1.4.0 — 2026-12-10
+
+### Added
+- **History Pods That Frontend Cannot Reach (70)** row, appended at the end, with:
+  - **Frontend Calls to History Failing as Unavailable (72)**
+  - **History Pods With Shards but No Requests (Last 5 Minutes) (73)**
+  - **History Pods Frontend Cannot Reach (Health Poller) (74)**
+  - **History Pods Running but Not Reporting Health (75)**
+
+### Changed
+- **Per-Pod Health State (10)** description: a pod that has not answered a health check since it started does not appear at all.
+- **Fleet Size Change (11)** description: drops back to 0 one hour after a pod stops reporting.
+
+### Documentation
+- Compatibility line corrected to v1.28.0+, the first release that emits `host_health`.
+- New prerequisite for the poller metrics used by panel 74.
+
+---
+
 ## v1.3.0 — 2026-06-18
 
 ### Fixed

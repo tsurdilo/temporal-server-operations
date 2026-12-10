@@ -882,7 +882,7 @@ This is on by default. The two keys:
 | Key | Default | Effect |
 |-----|---------|--------|
 | `history.TaskDLQEnabled` | `true` | Dead letter queue is active |
-| `history.TaskDLQUnexpectedErrorAttempts` | `70` | Attempts before a task is dropped |
+| `history.TaskDLQUnexpectedErrorAttempts` | `70` | Failed attempts before a task goes to the DLQ |
 
 `history.TaskDLQEnabled` carries a warning in the server source that the dead
 letter queue is Cassandra-only. That comment is out of date. It is implemented
@@ -2521,5 +2521,4 @@ proves nothing about visibility records.
 | [temporalio/temporal#12126](https://github.com/temporalio/temporal/issues/12126) | Elasticsearch pairs | `RemoveSearchAttributes` removes the attribute from the primary only, reports success, and the attribute reappears when the secondary is promoted — [9. Search attributes](#9-search-attributes-while-dual-visibility-is-on) |
 
 **Related:**
-[`dynamic-config/README.md`](../dynamic-config/README.md) ·
-[`dynamic-config/troubleshooting.md`](../dynamic-config/troubleshooting.md)
+[`dynamic-config/README.md`](../dynamic-config/README.md)

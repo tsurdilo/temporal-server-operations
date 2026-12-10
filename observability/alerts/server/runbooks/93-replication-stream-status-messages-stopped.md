@@ -38,7 +38,7 @@ sent and the table shrinks again.
 **Follow the playbook. It is the full procedure for this alert, and this runbook does not
 repeat it:**
 
-> **[Multi-Cluster Replication — Load and Settings on Each Cluster](../../../../playbooks/replication-load-on-each-cluster.md)**
+> **[Namespace Replication — Database Load, Storage and QPS/RPS Limits on the Active and Standby Clusters](../../../../playbooks/replication-load-on-each-cluster.md)**
 
 In short:
 

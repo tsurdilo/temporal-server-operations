@@ -1186,7 +1186,7 @@ them. For heartbeats, two things matter:
 > Cause](../observability/dashboards/server/temporal-server-readme.md#6-throttling-and-limits)** shows
 > refusals, decide whether to raise the limit or lower the history service's database calls.
 > [Section 4.6](./history-persistence-qps-limits.md#46-the-decision--what-to-actually-do) of the
-> History Persistence QPS Limits playbook covers that decision.
+> [History Persistence QPS Limits](./history-persistence-qps-limits.md) playbook covers that decision.
 
 A heartbeat's write that the persistence QPS limits let through can still fail in the database.
 
@@ -2404,8 +2404,8 @@ Type](../observability/dashboards/server/temporal-server-readme.md#10-history-ti
 again. Heartbeat calls, database writes and heartbeat timeouts do not change.
 
 > **Recommendation:** restart history service instances one at a time, each with a graceful stop, as
-> the [rollout step](./server-upgrade.md#step-3-roll-out-the-new-version) of the Server Upgrade
-> playbook describes. The test above covered only a graceful restart. A history
+> the [rollout step](./server-upgrade.md#step-3-roll-out-the-new-version) of the
+> [Server Version Upgrade](./server-upgrade.md) playbook describes. The test above covered only a graceful restart. A history
 > service instance killed before its shutdown finished was not tested.
 
 **The load from heartbeats is now worked out.**

@@ -1,6 +1,6 @@
 # Temporal Server Operations
 
-An operational knowledge base for self-hosted Temporal clusters. Contains Grafana dashboards, Grafana alert provisioning YAMLs, operational playbooks, and dynamic config reference, covering both the Temporal server and all Temporal SDKs.
+An operational knowledge base for self-hosted Temporal clusters. Contains Grafana dashboards, Grafana alert provisioning YAMLs, operational playbooks, and a baseline dynamic config for production clusters, covering both the Temporal server and all Temporal SDKs.
 
 Everything here is designed to be used directly: drop dashboards into Grafana, drop alert YAMLs into `provisioning/alerting/`, and follow playbooks against a real cluster.
 
@@ -33,9 +33,12 @@ Production-ready operational playbooks for self-hosted Temporal clusters. Each p
 
 ---
 
-## [Dynamic Config](dynamic-config/README.md)
+## [Baseline Dynamic Config for Production Clusters](dynamic-config/README.md)
 
-OSS Temporal server dynamic config reference, dynamic config YAML samples, and troubleshooting info.
+The recommended baseline dynamic config for a production Temporal cluster, one baseline file for
+each minor server release from v1.26 to v1.32. The
+[Production Baseline Dynamic Config](playbooks/production-baseline-dynamic-config.md) playbook
+explains every dynamic config value that the baseline files set.
 
 ---
 

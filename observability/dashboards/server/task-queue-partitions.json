@@ -81,7 +81,7 @@
       "type": "text",
       "options": {
         "mode": "markdown",
-        "content": "**Temporal Task Queue Partitions** \u2014 single-queue view for changing partition counts. Use with the **[playbook](https://github.com/tsurdilo/temporal-metrics/blob/main/playbooks/change-task-queue-partitions.md)** (how to decide & act) and the **[dashboard reference](https://github.com/tsurdilo/temporal-metrics/blob/main/observability/dashboards/server/task-queue-partitions-readme.md)** (what each panel means).\n\n_Panels empty?_ `metrics.breakdownByPartition` + `metrics.breakdownByTaskQueue` must be on for this queue."
+        "content": "**Temporal Task Queue Partitions** \u2014 single-queue view for changing partition counts. Use with the **[playbook](https://github.com/tsurdilo/temporal-metrics/blob/main/playbooks/change-task-queue-partitions.md)** (how to decide & act) and the **[dashboard reference](https://github.com/tsurdilo/temporal-metrics/blob/main/observability/dashboards/server/task-queue-partitions-readme.md)** (what each panel means).\n\n_Panels empty?_ `metrics.breakdownByPartition` + `metrics.breakdownByTaskQueue` must be on for this queue. After changing either one, restart the matching pods one at a time: until then the backlog panels show stale or wrong values."
       }
     },
     {
@@ -336,7 +336,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 24,
         "x": 0,
         "y": 21
       },
@@ -359,68 +359,6 @@
       "targets": [
         {
           "expr": "histogram_quantile($p, sum by (partition, le) (rate(asyncmatch_latency_bucket{namespace=\"$namespace\", taskqueue=\"$taskqueue\", task_type=\"$task_type\", service_name=~\"matching\"}[$__rate_interval])))",
-          "legendFormat": "partition {{partition}}",
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "lineWidth": 2,
-            "thresholdsStyle": {
-              "mode": "dashed"
-            }
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green"
-              },
-              {
-                "color": "red",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 21
-      },
-      "id": 35,
-      "title": "Dispatch Rate-Limiting by Partition (opt-in)",
-      "description": "",
-      "type": "timeseries",
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "min",
-            "max",
-            "mean",
-            "lastNotNull"
-          ]
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (partition) (rate(poller_scale_decision{namespace=\"$namespace\", taskqueue=\"$taskqueue\", task_type=\"$task_type\", reason=\"rate_limited\", service_name=~\"matching\"}[$__rate_interval]))",
           "legendFormat": "partition {{partition}}",
           "refId": "A"
         }
@@ -1119,7 +1057,7 @@
   },
   "timepicker": {},
   "timezone": "utc",
-  "title": "Temporal Task Queue Partitions v1.5.0",
+  "title": "Temporal Task Queue Partitions v1.6.1",
   "uid": "temporal-taskqueue-partitions",
   "version": 9,
   "weekStart": ""

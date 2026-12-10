@@ -18,8 +18,8 @@ No database produces it, on any backend.
 - **Database tuning.** If the answer turns out to be that the database needs more capacity or a
   better configuration, that work is outside this playbook.
 - **Pacing task processing.** Limiting how fast the history service *starts* tasks, rather than how
-  many database calls it may make, is the companion playbook:
-  **[History Task Processing — Tuning and Troubleshooting](./history-task-processing-tuning.md)**. Reach for it when the refused
+  many database calls it may make, is covered by the
+  **[History Task Processing — Tuning and Troubleshooting](./history-task-processing-tuning.md)** playbook. Reach for it when the refused
   calls are task work rather than client traffic.
 - **The database calls a cluster makes with no workload.** Every cluster makes a steady number of
   database calls before any workflow runs, mostly from its history shards;
@@ -464,16 +464,23 @@ setting it is on.
 | `history.persistencePerShardNamespaceMaxQPS` | **Not off.** The per-shard check keeps running, also at the effective per-pod rate — `history.persistenceMaxQPS`, or `history.persistenceGlobalMaxQPS` if that is set. |
 | `history.persistenceGlobalMaxQPS` | **Off.** `history.persistenceMaxQPS` supplies the per-pod rate instead. |
 | `history.persistenceGlobalNamespaceMaxQPS` | **Off.** `history.persistenceNamespaceMaxQPS` supplies the per-namespace rate instead — and if that is `0` too, the effective per-pod rate does. |
-| **`history.persistenceMaxQPS`** | **All three checks stop running.** See the warning below. |
+| **`history.persistenceMaxQPS`** | **Depends on when the pod reads the `0`.** A pod that starts with `0` runs none of the three checks. A running pod refuses every persistence operation. See the warning below. |
 
 So a cluster that has "left them alone" still has all three checks running. Two of them are simply
 set to the pod number.
 
-> ### ⚠ Setting the per-pod limit to `0` removes persistence rate limiting entirely
+> ### ⚠ Setting the per-pod limit to `0` removes persistence rate limiting, or blocks every persistence operation
 >
-> Not just the per-pod check — **all three**. When the effective per-pod number is `0` or less, the
-> limiters are never built at all, and the persistence layer runs unlimited. A per-namespace or
-> per-shard limit you carefully set is discarded along with it.
+> What happens depends on when the pod reads the `0`. Either way it hits **all three** checks, not
+> just the per-pod one:
+>
+> - **A pod that starts with the effective per-pod number at `0` or less never builds the
+>   limiters**, and the persistence layer runs unlimited. A per-namespace or per-shard limit you
+>   carefully set is discarded along with it.
+> - **A pod that is already running when the effective per-pod number drops to `0` keeps its
+>   limiters, now at a rate of `0`.** Within about a minute, the pod refuses every persistence
+>   operation with `RESOURCE_EXHAUSTED`. The refusals go on until the number is back above `0`, or
+>   until the pod restarts, and from then on the pod runs unlimited, as in the first case.
 >
 > The one exception: if `history.persistenceGlobalMaxQPS` is above `0`, that supplies the per-pod
 > number instead, and everything stays on.
@@ -481,13 +488,13 @@ set to the pod number.
 > | `persistenceMaxQPS` | `persistenceGlobalMaxQPS` | Result |
 > |---|---|---|
 > | 9000 | 0 | all three checks on, at 9000 |
-> | 0 | 0 | **no persistence rate limiting at all** |
+> | 0 | 0 | **no persistence rate limiting at all** for a pod that starts this way; **every persistence operation refused** on a pod that was already running |
 > | 0 | 36000 | all three on, at each pod's share of 36000 — **but the queue reader poll ceilings are gone**, see below, and [what that does to task loading](./history-task-processing-tuning.md#72-what-is-your-pods-real-poll-ceiling) |
 > | 9000 | 36000 | all three on, at each pod's share of 36000 — the 9000 is ignored |
 >
 > **If you want one limit out of the way, raise it. Do not zero the per-pod one to get there.**
 >
-> **Nothing will tell you this has happened.** There is no metric for the effective per-pod rate, and
+> **Nothing will tell you when a pod starts unlimited.** There is no metric for the effective per-pod rate, and
 > rejections simply stop — which looks identical to a healthy cluster that is not being throttled.
 > The two ways to catch it:
 >
@@ -1059,14 +1066,14 @@ for timeouts. Do not use Persistence Availability — it stays at 100% either wa
 > it only cushions it if you have gone too far.
 >
 > **How it knows.** Every database call the history service makes is already being timed — the same
-> layer that emits the persistence metrics records each call's duration and whether it failed into a
+> layer that emits the persistence metrics records each call's duration, and whether it timed out, into a
 > per-pod running average. Backoff simply reads that average:
 >
 > | Step | What happens |
 > |---|---|
-> | continuously | each database call's latency and outcome is recorded into a rolling average, over a window set by `system.persistenceHealthSignalWindowSize` (10s by default) |
-> | every `refreshInterval` | the limiter reads the **average** latency and the error ratio |
-> | if either threshold is exceeded | the rate is multiplied down by `rateBackoffStepSize` (0.3), never below `rateMultiMin` |
+> | continuously | each database call's latency and outcome is recorded into a rolling average, over a window set by `system.persistenceHealthSignalWindowSize` (10s by default), capped at the last 5,000 calls (`system.persistenceHealthSignalBufferSize`), so on a busy pod the average covers less than 10 seconds |
+> | every `refreshInterval` | the limiter reads the **average** latency and the share of calls that timed out |
+> | if either threshold is exceeded | the multiplier on the rate goes down by `rateBackoffStepSize` (0.3), never below `rateMultiMin` |
 > | if both are fine and the rate is still reduced | it steps back up by `rateIncreaseStepSize` (0.1), never above `rateMultiMax` |
 >
 > That is why the threshold is compared against an **average** — an average is what the layer
@@ -1081,7 +1088,7 @@ for timeouts. Do not use Persistence Availability — it stays at 100% either wa
 >   - value:
 >       enabled: true
 >       latencyThreshold: 200.0   # milliseconds. Default 0.0 means "never back off on latency"
->       errorThreshold: 0.05      # Default 0.0 means "never back off on errors"
+>       errorThreshold: 0.05      # share of calls that time out. Default 0.0 means "never back off on timeouts"
 >       rateMultiMin: 0.2         # Default 0.8, which allows only a 20% cut
 > ```
 >
@@ -1116,6 +1123,9 @@ for timeouts. Do not use Persistence Availability — it stays at 100% either wa
 >   against and backoff can never fire. **Both are read once at pod startup, not on every
 >   evaluation**, so changing them takes effect only after a restart — confirmed by measurement:
 >   setting the aggregation flag to `false` on a running pod changed nothing at all.
+>
+> Either flag off also makes the persistence latency and error checks of the history deep health
+> check always pass.
 >
 > **How to see whether it is doing anything.** Open
 > **[Adaptive Rate Limit Multiplier](../observability/dashboards/server/temporal-server-readme.md#3-persistence-requests-latencies-and-errors)**.
@@ -1675,7 +1685,7 @@ over** these defaults, so you only need to set the fields you are changing. Cove
 |---|---|---|
 | `enabled` | **false** | On its own, `true` changes nothing — you must also set a threshold |
 | `latencyThreshold` | **0.0** | Milliseconds, against the pod's **average** persistence latency. `0.0` means never back off on latency |
-| `errorThreshold` | **0.0** | `0.0` means never back off on errors |
+| `errorThreshold` | **0.0** | The share of the pod's calls that time out, `0.05` being 5%. Only timeouts count. Other errors, including `Unavailable` and calls the limiter refused, do not. `0.0` means never back off on timeouts |
 | `refreshInterval` | 10s | How often the limiter re-reads the health signals |
 | `rateBackoffStepSize` | 0.3 | How much it cuts by per step |
 | `rateIncreaseStepSize` | 0.1 | How much it recovers by per step |

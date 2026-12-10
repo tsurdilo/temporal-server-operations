@@ -21,5 +21,5 @@ With no pollers connected, workflow tasks and activity tasks queue up but nothin
 
 ### Relevant dynamic config
 
-- `frontend.namespaceCount` — concurrent poller limit per namespace per frontend host (default 1,200); if set too low workers are throttled on poll requests with `RESOURCE_EXHAUSTED: namespace count limit exceeded`
+- `frontend.namespaceCount` — concurrent poller limit per namespace per frontend host (default 1,200); if set too low workers are throttled on poll requests with `RESOURCE_EXHAUSTED: namespace concurrent poller limit exceeded`
 - `frontend.globalNamespaceCount` — global concurrent long-running requests limit per namespace across all frontend instances (default 0, disabled)

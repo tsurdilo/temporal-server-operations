@@ -1,5 +1,53 @@
 # Changelog — Temporal Server Dashboard
 
+## v2.41.0 — 2026-12-10
+
+### Added
+
+- **Dynamic Config** row (3500): **Dynamic Config Load Failures by Pod (3501)**.
+
+## v2.40.1 — 2026-12-09
+
+### Fixed
+
+- **Approximate Task Backlog (135)**: description now says the panel needs
+  `metrics.breakdownByTaskQueue` and `metrics.breakdownByPartition` on, and what it shows when they
+  are turned off or back on.
+
+## v2.40.0 — 2026-12-07
+
+### Added
+
+- **Schedules** row (3400): **Schedule Starts per Second by Namespace (3401)**,
+  **Schedule Start Delay by Namespace (3402)**,
+  **Schedule Starts Delayed by the Start Limit (3403)**,
+  **Schedule Starts Missed, Dropped or Failed (3404)**.
+
+## v2.39.1 — 2026-12-07
+
+### Fixed
+
+- **Resource Exhausted with Cause (121)**: description says `ConcurrentLimit` also covers refused
+  batch operations on `StartBatchOperation` and in-flight update limits on history.
+
+## v2.39.0 — 2026-12-04
+
+### Added
+
+- **Archive Time per History Pod (3301)**, **Archival Health**.
+
+### Fixed
+
+- **Archival Attempts by Status (ok / err / rate_limit_exceeded) (2212)**: description says that
+  `rate_limit_exceeded` with `ok` at zero means archival has stopped.
+
+## v2.38.4 — 2026-12-04
+
+### Fixed
+
+- **Visibility Rate Limit Rejections per Store (2126)**: description says that from v1.32.0 an
+  Elasticsearch store can also show cause `SystemOverloaded`, reads Elasticsearch itself rejected.
+
 ## v2.38.3 — 2026-12-02
 
 ### Fixed

@@ -93,6 +93,7 @@ large scale.
 | Playbook | Scenarios | Dashboard | Alerts |
 |---------|-----------|-----------|--------|
 | [Server Version Upgrade](./server-upgrade.md) | Upgrading a self-hosted cluster to a new version — schema migration (Cassandra / MySQL / PostgreSQL, SQL or ES visibility), binary rollout, verification, rollback, and multi-cluster order | Procedural (no dedicated dashboard) | None |
+| [Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) | A recommended dynamic config for production clusters, one ready-to-apply file per minor release from v1.26 to v1.32. What each dynamic config does, why it is set, which ones need pods to restart, and what to change on a server upgrade. | [Temporal Server dashboard](../observability/dashboards/server/temporal-server-readme.md) v2.40.0+, [Task Queue Partitions dashboard](../observability/dashboards/server/task-queue-partitions-readme.md) v1.4.0+ | None |
 | [Idle Cluster Resource Utilization — Baseline](./idle-cluster-resource-utilization.md) | What a cluster uses with no workload on it — database calls, memory, CPU and metric series — and how much comes from service instances, history shards and namespaces. How to measure your own baseline, and calculate one for a cluster you are planning. Single cluster; v1.19+. | [Temporal Server dashboard](../observability/dashboards/server/temporal-server-readme.md#24-resting-load-idle-baseline) v2.28.0+ | None |
 
 ### Multi-cluster and replication

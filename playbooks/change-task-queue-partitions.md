@@ -12,6 +12,7 @@ This playbook covers how to safely change the number of partitions behind a task
 - [Which Matcher Are You On? (classic vs priority)](#which-matcher-are-you-on-classic-vs-priority)
 - [The Rule for Changing Partition Counts](#the-rule-for-changing-partition-counts)
 - [Scoping the Change: Namespace, Task Queue, or Task Type](#scoping-the-change-namespace-task-queue-or-task-type)
+- [Where a Task Queue's Dispatch Rate Limit Comes From](#where-a-task-queues-dispatch-rate-limit-comes-from)
 - [Defaults and Sizing](#defaults-and-sizing)
 - [How to Increase Partitions](#how-to-increase-partitions)
   - [Required order](#required-order)
@@ -25,7 +26,7 @@ This playbook covers how to safely change the number of partitions behind a task
   - [Required order](#required-order-1)
 - [When to Decrease Partitions](#when-to-decrease-partitions)
   - [You have more partitions than the workload needs](#you-have-more-partitions-than-the-workload-needs)
-  - [You want a per-task-queue rate limit to be exact](#you-want-a-per-task-queue-rate-limit-to-be-exact)
+  - [You want the closest control over a task queue's rate limit](#you-want-the-closest-control-over-a-task-queues-rate-limit)
 - [Monitoring After a Decrease](#monitoring-after-a-decrease)
 - [Letting the Server Manage Partition Counts (v1.32.0+)](#letting-the-server-manage-partition-counts-v1320)
   - [Turning On the Partition Scaler](#turning-on-the-partition-scaler)
@@ -38,31 +39,36 @@ This playbook covers how to safely change the number of partitions behind a task
   - [Backlog panels update about once a minute](#backlog-panels-update-about-once-a-minute)
   - [Activity queues can look empty: eager dispatch](#activity-queues-can-look-empty-eager-dispatch)
 - [Detecting and Fixing an Existing `Write > Read` Misconfiguration](#detecting-and-fixing-an-existing-write--read-misconfiguration)
-  - [How to confirm](#how-to-confirm)
-  - [The fix](#the-fix)
+  - [Checking the Partition Counts and the Backlog Above the Read Count](#checking-the-partition-counts-and-the-backlog-above-the-read-count)
+  - [Raising the Read Count to Match the Write Count](#raising-the-read-count-to-match-the-write-count)
 
 ---
 
 ## References
 
-1. **[Temporal Task Queue Partitions dashboard](../observability/dashboards/server/task-queue-partitions-readme.md)** — the companion Grafana dashboard for this playbook: watch a single task queue's per-partition metrics while you change its partitions. Requires `metrics.breakdownByPartition` and `metrics.breakdownByTaskQueue` on for the queue(s) or namespace you're watching (they make the server emit the finer-grained per-partition metrics the dashboard reads). See **Turning on the per-partition metrics** just below the config table for sample YAML.
+1. **[Temporal Task Queue Partitions dashboard](../observability/dashboards/server/task-queue-partitions-readme.md)** — the companion Grafana dashboard for this playbook: watch a single task queue's per-partition metrics while you change its partitions. Requires `metrics.breakdownByPartition` and `metrics.breakdownByTaskQueue` on for the queue(s) or namespace you're watching (they make the server emit the finer-grained per-partition metrics the dashboard reads). [Using the Dashboard with This Playbook](#using-the-dashboard-with-this-playbook) shows how to turn the per-partition metrics on, with sample YAML.
 
 2. **[Server Overview dashboard](../observability/dashboards/server/temporal-server-readme.md)** — cluster-wide health. When you want the bigger picture, its Matching Task Queue Info and SDK Worker Info panels show the same signals (async match latency, task write throttle, approximate backlog, schedule-to-start) at cluster scale.
 
-3. **Related server dynamic config** — none require a server restart after a change.
+3. **Task queue rate limits (server v1.29.0+), which are not dynamic config.** The task queue's rate limit and the per-fairness-key limit are set with the `UpdateTaskQueueConfig` operation, through the Temporal CLI command `temporal task-queue config set` (CLI v1.6.0+). The task queue's rate limit can also come from the SDK worker options, Go SDK `TaskQueueActivitiesPerSecond` or Java SDK `setMaxTaskQueueActivitiesPerSecond`. [Where a Task Queue's Dispatch Rate Limit Comes From](#where-a-task-queues-dispatch-rate-limit-comes-from) covers which limit wins, how to check both sources with the Temporal CLI, and how the limits combine with the per-partition caps.
 
-| Key | Default | Notes |
-|---|---|---|
-| `matching.numTaskqueueWritePartitions` | `4` | Number of write partitions **each** task queue gets (new tasks are written to these). Settable cluster-wide, per namespace, per task queue, or per task type — see [Scoping the Change](#scoping-the-change-namespace-task-queue-or-task-type). |
-| `matching.numTaskqueueReadPartitions` | `4` | Number of read partitions **each** task queue gets (workers poll these). Settable cluster-wide, per namespace, per task queue, or per task type — see [Scoping the Change](#scoping-the-change-namespace-task-queue-or-task-type). |
-| `matching.partitionScaler` | off | **v1.32.0+.** The matching service sets the queue's partition count itself, instead of the read and write partition settings. Its `BacklogCap` field routes tasks and polls by backlog. See [Letting the Server Manage Partition Counts (v1.32.0+)](#letting-the-server-manage-partition-counts-v1320). |
-| `matching.partitionScaleManager` | `BackgroundInterval: 23s` | **v1.32.0+.** How often the server refreshes each partition's backlog count for the partition scaler. Does nothing while the scaler is off. See [Letting the Server Manage Partition Counts (v1.32.0+)](#letting-the-server-manage-partition-counts-v1320). |
-| `metrics.breakdownByPartition` | `true` | Puts the real partition id in the `partition` tag. Required for per-partition backlog gauges. Settable per task queue — watch cardinality. |
-| `metrics.breakdownByTaskQueue` | `true` | Puts the real task queue name in the `taskqueue` tag (Matching **and** History metrics). Also required for per-partition backlog gauges. Settable per task queue — watch cardinality. |
-| `matching.backlogMetricsEmitInterval` | `1m` | **v1.31.0+.** How often the approximate backlog panels update. Set `10s` for a task queue you are watching closely. `0` does **not** make the panels faster. See [Backlog panels update about once a minute](#backlog-panels-update-about-once-a-minute). |
-| `matching.enablePollerScalingDecisionMetrics` | `false` | Opt-in. Emits `poller_scale_decision`, whose `reason="rate_limited"` series is the only per-partition signal for the sync-match / dispatch (path 1) ceiling on the default priority matcher. Enable it to populate the dashboard's **Dispatch Rate-Limiting by Partition** panel. Settable per task queue. |
-| `admin.matchingNamespaceTaskqueueToPartitionDispatchRate` | `1000` | **Changing this is not recommended** — scale by adding partitions, not by raising the cap. Max dispatch qps per partition (for a namespace + task queue); caps both sync match and backlog dispatch. |
-| `admin.matchingNamespaceToPartitionDispatchRate` | `10000` | **Changing this is not recommended.** The same per-partition cap, set at the namespace level (not a namespace-wide total across task queues). The effective per-partition limit is the **min** of this and the per-task-queue value above — so the `1000` binds by default. |
+4. **Alerting on a stuck partition backlog** — an optional per-queue alert (**Alert 88**) for a `Write > Read` stall or any non-draining per-partition backlog is documented in the [server alert index](../observability/alerts/server/alerts-index.md#alert-88--task-queue-partition-backlog-not-draining). It's not in the essential set — the threshold is workload-specific and the metric is opt-in per queue — so scope it to a queue you've instrumented and tune the threshold.
+
+---
+
+## Using the Dashboard with This Playbook
+
+This playbook is meant to be read with the companion **[Task Queue Partitions dashboard](../observability/dashboards/server/task-queue-partitions-readme.md)** open on the exact queue you're changing — set its `namespace`, `taskqueue`, and `task_type` variables and keep it beside you. Nearly every signal below is a panel on it, called out by name where it matters, so at each step you're looking at a graph rather than guessing. If the per-partition panels read empty, the per-partition metrics are off. **Turning on the per-partition metrics**, under the table below, shows how to turn them on.
+
+The dashboard's rows line up with the work here:
+
+| Dashboard row | Use it for |
+|---|---|
+| **Per-Partition Backlog** | Confirming a clean [drain during a decrease](#monitoring-after-a-decrease), watching [load spread after an increase](#monitoring-after-an-increase), the backlog read + dispatch ceiling, and [`Write > Read` detection](#detecting-and-fixing-an-existing-write--read-misconfiguration) |
+| **Sync Match & Dispatch (Path 1)** | The [sync-match ceiling](#when-to-increase-partitions), read from how long tasks wait before an SDK worker receives them |
+| **Backlog Write (Path 2)** | The [write ceiling](#when-to-increase-partitions) — is matching persisting tasks fast enough? |
+| **Rule-Outs** | Answering ["is matching even the bottleneck?"](#recommendations-before-you-increase) before you add partitions |
+| **Server-Managed Partitions and Backlog Routing (v1.32.0+)** | Whether the server is managing the queue's partition count, and where polls from SDK workers are waiting. See [Letting the Server Manage Partition Counts (v1.32.0+)](#letting-the-server-manage-partition-counts-v1320) |
 
 **Turning on the per-partition metrics.** The per-partition backlog gauges only emit when both `metrics.breakdownByPartition` and `metrics.breakdownByTaskQueue` are on (both default `true`; when off, the `partition` tag reads `__normal__` and `taskqueue` reads `__omitted__`). **If the dashboard shows no per-partition data, check these two first.**
 
@@ -85,25 +91,11 @@ metrics.breakdownByTaskQueue:
 
 The order of the two entries doesn't matter — matching resolves the **most specific** constraint first, so the queue you named gets `true` and every other queue falls back to the `false` default. (Drop `taskQueueName` to scope a whole namespace instead. Each entry needs its own `value:` — a bare `- false` won't parse.)
 
-**One more opt-in for the dashboard.** The dashboard's **Dispatch Rate-Limiting by Partition** panel reads `poller_scale_decision`, which matching emits only when `matching.enablePollerScalingDecisionMetrics` is on (default off) — so that panel stays empty until you enable it. It's the path-1 (sync-match / dispatch cap) signal on the default priority matcher; set it the same way (scope it to the queue you're resizing) when you want that panel populated.
+**Restart the matching pods after changing these two dynamic configs.** A matching pod sets the task queue and partition labels when it loads a task queue partition. A task queue that workers keep polling stays loaded until the matching pod restarts, or until the partition moves to another matching pod. So after changing `metrics.breakdownByPartition` or `metrics.breakdownByTaskQueue`, restart the matching pods one at a time before you read the dashboard. Until every matching pod has restarted:
 
-4. **Alerting on a stuck partition backlog** — an optional per-queue alert (**Alert 88**) for a `Write > Read` stall or any non-draining per-partition backlog is documented in the [server alert index](../observability/alerts/server/alerts-index.md#alert-88--task-queue-partition-backlog-not-draining). It's not in the essential set — the threshold is workload-specific and the metric is opt-in per queue — so scope it to a queue you've instrumented and tune the threshold.
-
----
-
-## Using the Dashboard with This Playbook
-
-This playbook is meant to be read with the companion **[Task Queue Partitions dashboard](../observability/dashboards/server/task-queue-partitions-readme.md)** open on the exact queue you're changing — set its `namespace`, `taskqueue`, and `task_type` variables and keep it beside you. Nearly every signal below is a panel on it, called out by name where it matters, so at each step you're looking at a graph rather than guessing. (If the per-partition panels read empty, turn the metrics on — see [References](#references).)
-
-The dashboard's rows line up with the work here:
-
-| Dashboard row | Use it for |
-|---|---|
-| **Per-Partition Backlog** | Confirming a clean [drain during a decrease](#monitoring-after-a-decrease), watching [load spread after an increase](#monitoring-after-an-increase), the backlog read + dispatch ceiling, and [`Write > Read` detection](#detecting-and-fixing-an-existing-write--read-misconfiguration) |
-| **Sync Match & Dispatch (Path 1)** | The [sync-match / dispatch-cap ceiling](#when-to-increase-partitions) |
-| **Backlog Write (Path 2)** | The [write ceiling](#when-to-increase-partitions) — is matching persisting tasks fast enough? |
-| **Rule-Outs** | Answering ["is matching even the bottleneck?"](#recommendations-before-you-increase) before you add partitions |
-| **Server-Managed Partitions and Backlog Routing (v1.32.0+)** | Whether the server is managing the queue's partition count, and where polls from SDK workers are waiting. See [Letting the Server Manage Partition Counts (v1.32.0+)](#letting-the-server-manage-partition-counts-v1320) |
+- After the two dynamic configs are turned on, a partition that loaded while they were off reports its backlog without the task queue name. The task queue then does not show up in the task queue picker of the dashboard.
+- After the two dynamic configs are turned on, several such partitions on one matching pod overwrite each other's backlog value.
+- After the two dynamic configs are turned off, the backlog panels keep the last value of each partition, as a flat line that no longer changes.
 
 ---
 
@@ -111,9 +103,16 @@ The dashboard's rows line up with the work here:
 
 A single task queue *name* is not one queue. Behind that name Temporal keeps a separate **workflow** task queue and **activity** task queue, each managed independently and each with its own partition count. (Workflow workers also get a per-worker **sticky** queue — a special case with no partitions, covered further below.)
 
-The workflow and activity queues (the **normal** queues, as opposed to the per-worker sticky queue) are each split into several **partitions**. A partition is owned by one matching host at a time, and a single host owns many partitions across your task queues — matching distributes them across its hosts by consistent hashing, and reshuffles the affected ones when a host joins or leaves. Each partition has its own task backlog and its own dispatch rate limit. That is why partitions exist: a single partition would funnel the whole queue through one host and one rate-limit bucket, capping its throughput. Splitting it across several partitions spreads its tasks over multiple hosts and multiplies those rate-limit buckets, so a busy queue can scale. The default is 4 partitions per queue.
+The workflow and activity queues (the **normal** queues, as opposed to the per-worker sticky queue) are each split into several **partitions**, 4 by default. Each partition is owned by one matching host at a time, and one host owns many partitions across your task queues. The matching service spreads partitions across its hosts by consistent hashing, and moves the affected partitions when a host joins or leaves.
 
-Tuning goes both ways. A high-throughput task queue can **add** partitions to raise its ceiling. **Reducing** partitions (down to 1) is just as valid, for two reasons. First, it frees matching-host resources that a quiet queue doesn't need. Second, a single partition is the only way to enforce a per-task-queue dispatch limit — like the SDK's `taskQueueActivitiesPerSecond` — exactly; with several partitions the limit is split across them and short-term dispatch can burst above the target (the math is in [Defaults and Sizing](#defaults-and-sizing)). This playbook covers changing the count safely in either direction.
+**Partitions exist so a busy task queue can use more than one matching host.** Each partition has its own task backlog and enforces its own share of the task queue's dispatch limits. A single partition would send the whole task queue through one host, which caps its throughput. Several partitions spread the task queue's tasks over several hosts.
+
+**The partition count can go down as well as up.** A high-throughput task queue can **add** partitions to raise its ceiling. **Reducing** partitions, down to 1, is just as valid, for two reasons:
+
+- A quiet task queue does not need the matching-host resources that extra partitions use.
+- A single partition gives the closest control over a limit on how many tasks per second SDK workers receive from an activity task queue. That limit is set with `UpdateTaskQueueConfig` or with an SDK worker option, as [Where a Task Queue's Dispatch Rate Limit Comes From](#where-a-task-queues-dispatch-rate-limit-comes-from) describes. With several partitions the limit is split across them, and short bursts can go above the limit. [Defaults and Sizing](#defaults-and-sizing) shows the arithmetic.
+
+This playbook covers changing the partition count safely in either direction.
 
 A queue's partitions have two sides, sized **independently** — how many partitions new tasks are **written** to, and how many workers **read** (poll) for them. Both counts refer to the **same** numbered partitions, not two separate sets you add together (a queue with write count 4 and read count 4 has **4** partitions, not 8):
 
@@ -234,20 +233,158 @@ The step-by-step increase and decrease procedures later in this playbook use `na
 
 ---
 
+## Where a Task Queue's Dispatch Rate Limit Comes From
+
+An activity task queue can have a limit on how many tasks per second SDK workers polling that task queue can receive from it. This playbook calls it **the task queue's rate limit**.
+
+**The task queue's rate limit applies to activity task queues.** Workflow task queues can't have one. Nexus task queues can, but only through the task queue's config, and this playbook does not cover them.
+
+The task queue's rate limit is one number for the whole task queue, and it comes from one of two places:
+
+| Where the task queue's rate limit comes from | Operation that carries it | How to set the limit | When the limit is used |
+|---|---|---|---|
+| The task queue's config (server v1.29.0+) | `UpdateTaskQueueConfig`, field `update_queue_rate_limit` | The Temporal CLI command `temporal task-queue config set --task-queue <name> --task-queue-type activity --queue-rps-limit <tasks per second>` (CLI v1.6.0+). Add `--queue-rps-limit-reason "<text>"` to record why it was set. | Always, once it is set. It replaces the worker value, whether that is higher or lower. |
+| The SDK worker options | `PollActivityTaskQueue`, field `task_queue_metadata.max_tasks_per_second`, sent with every poll | Go SDK `TaskQueueActivitiesPerSecond`, Java SDK `setMaxTaskQueueActivitiesPerSecond` | Only when the task queue's config has no limit |
+
+**A limit set with the `UpdateTaskQueueConfig` operation overrides the limit that workers send with `PollActivityTaskQueue` operations.** Workers keep sending their value with every poll, but the matching service ignores the worker value while the task queue's config has a limit. Removing the limit from the task queue's config hands control back to the worker value.
+
+> **Test cluster result:** a limit in the task queue's config replaced the worker value within a second, and removing the limit brought the worker value back.
+>
+> - **Goal:** check which limit the matching service enforces when the task queue's config and the workers both set one.
+> - **Setup:** server v1.32.2, one task queue partition, Go SDK workers with `TaskQueueActivitiesPerSecond` set to 20, and a steady supply of activity tasks.
+> - With only the worker value, the matching service dispatched 20 tasks per second.
+> - After `--queue-rps-limit 5`, the matching service dispatched 5 tasks per second, starting the next second.
+> - After `--queue-rps-limit default`, the matching service dispatched 20 tasks per second again.
+
+To check and change the task queue's rate limit with the Temporal CLI:
+
+- **The limit set with `UpdateTaskQueueConfig`** is shown by the Temporal CLI command `temporal task-queue config get --task-queue <name> --task-queue-type activity`, with its reason and who set it and when. If a limit is shown there, that limit replaces the limits SDK workers send.
+- **The limit each SDK worker sends** is shown by the Temporal CLI command `temporal task-queue describe --task-queue <name> --task-queue-type activity`, in the `RatePerSecond` column of its Pollers table, one row per SDK worker. A `RatePerSecond` of `100000` means the SDK worker set no limit. The `RatePerSecond` column keeps showing the SDK worker's own limit while a limit in the task queue's config overrides it, so read `config get` first.
+- **To remove the limit set with `UpdateTaskQueueConfig`**, run the Temporal CLI command `temporal task-queue config set --task-queue <name> --task-queue-type activity --queue-rps-limit default`. The command removes only the limit in the task queue's config. The limits SDK workers send are not changed, and the matching service goes back to using them.
+
+**A limit of `0` set with `UpdateTaskQueueConfig` stops all dispatch from the task queue.** Tasks wait in the backlog until the limit is raised or removed, and then reach SDK workers right away. A limit of `0` is the way to stop a task queue on purpose, but the text output of the Temporal CLI command `temporal task-queue config get` shows a limit of `0` as "Not Set", the same as no limit. With `-o json`, a limit of `0` shows as `"rateLimit": {}`, and a task queue with no limit has no `rateLimit` field.
+
+> **Recommendation:** when you set a limit of `0`, always add `--queue-rps-limit-reason "<text>"`. The **Reason** column of `config get` then shows why the task queue is stopped, and an operator who sees "Not Set" next to a reason knows to check with `-o json`.
+
+**A task queue stopped by a limit of `0` shows tasks waiting while SDK workers wait for tasks.** On the Temporal Task Queue Partitions dashboard, **[Approximate Backlog Count by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** and **[Approximate Backlog Age by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** rise, while **[Waiting Worker Polls by Partition (v1.32.0+)](../observability/dashboards/server/task-queue-partitions-readme.md#row-5--server-managed-partitions-and-backlog-routing-v1320)** stays at the number of polls the SDK workers hold open. The backlog panels update once a minute by default (see [Backlog panels update about once a minute](#backlog-panels-update-about-once-a-minute)). No panel shows the task queue's rate limit itself, so confirm with `config get -o json`.
+
+> **Test cluster result:** a limit of `0` held every task until the limit was removed, and the text output of `config get` showed the limit of `0` as "Not Set".
+>
+> - **Goal:** check what a limit of `0` does to dispatch, how the Temporal CLI shows it, and what the Temporal Task Queue Partitions dashboard shows while it is set.
+> - **Setup:** server v1.32.2, 4 task queue partitions, Go SDK workers holding 20 polls open with no worker limit, and 10 activity tasks scheduled at once. The limit of `0` was set before the tasks arrived and removed about 100 seconds later.
+> - No task was dispatched for 98 seconds. All 10 tasks started within 20 milliseconds of the limit being removed.
+> - `config get` showed "Not Set" both with the limit of `0` and after the limit was removed. The **Reason** column showed the reason given with the limit of `0`, and was empty after the limit was removed.
+> - While the limit of `0` was set, **[Approximate Backlog Count by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** showed 10 tasks, **[Approximate Backlog Age by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** showed about 60 seconds, and **[Waiting Worker Polls by Partition (v1.32.0+)](../observability/dashboards/server/task-queue-partitions-readme.md#row-5--server-managed-partitions-and-backlog-routing-v1320)** showed all 20 polls waiting.
+
+**The task queue's rate limit is split evenly across the task queue's read partitions.** Each partition enforces its own share, which is the task queue's rate limit divided by `matching.numTaskqueueReadPartitions` (`4` by default). For example, a limit of 100 tasks per second on 4 read partitions lets each partition dispatch 25 tasks per second. Adding partitions does not raise the total, because each partition gets a smaller share of the same limit. [Defaults and Sizing](#defaults-and-sizing) shows what the split does to short bursts.
+
+**A per-partition cap from dynamic config applies on top of the task queue's rate limit.** No partition dispatches more tasks per second than the lower of two settings:
+
+- `admin.matchingNamespaceTaskqueueToPartitionDispatchRate`, `1000` by default, settable per namespace and task queue.
+- `admin.matchingNamespaceToPartitionDispatchRate`, `10000` by default, settable per namespace.
+
+At the default values the per-partition cap is 1,000 tasks per second, so a task queue with 4 read partitions is capped at 4 × 1,000 = 4,000 tasks per second. When neither the task queue's config nor the SDK workers set a limit, the per-partition cap is the only limit.
+
+**A partition reaches the per-partition cap only if the database keeps up with its backlog.** Tasks that wait in the backlog are written to the database and read back before they are dispatched, so under load the database usually decides how many tasks per second a partition dispatches, not the per-partition cap. [How a partition's throughput works](#how-a-partitions-throughput-works) explains the real limit and how to size partitions for it.
+
+**On server v1.29.0 through v1.32.3, lowering a per-partition cap setting may not slow a task queue down.** In server v1.29.0 through v1.32.3, when a matching instance starts serving a partition, it does not apply the per-partition cap. The partition starts enforcing the cap only after one of the following changes while the same matching instance is serving it:
+
+- a limit is set or changed with `UpdateTaskQueueConfig`;
+- an SDK worker sends a limit whose share per partition is lower than the per-partition cap;
+- `admin.matchingNamespaceTaskqueueToPartitionDispatchRate` or `admin.matchingNamespaceToPartitionDispatchRate` is changed in dynamic config.
+
+Server releases before v1.29.0 apply the per-partition cap as soon as a matching instance starts serving the partition.
+
+**A task queue that relies on the per-partition cap alone has no cap at all on server v1.29.0 through v1.32.3.** Relying on the per-partition cap alone means no limit set with `UpdateTaskQueueConfig`, no SDK worker limit below the per-partition cap, and no change to `admin.matchingNamespaceTaskqueueToPartitionDispatchRate` or `admin.matchingNamespaceToPartitionDispatchRate` since a matching instance started serving the partition. The partition loses the cap again each time a matching instance starts serving it again, for example after the matching instance restarts.
+
+> **Test cluster result:** a per-partition cap set before a matching instance started serving the partition was not enforced, and the same cap was enforced after it was changed while the partition was being served.
+>
+> - **Goal:** check whether the per-partition cap limits dispatch on a task queue that has no limit in its config and no worker limit, and whether it still does after the matching instances restart.
+> - **Setup:** server v1.32.2, one task queue partition, Go SDK workers that sent no limit, nothing set with `UpdateTaskQueueConfig`, and `admin.matchingNamespaceToPartitionDispatchRate` set to 5 on purpose, far below its default, so that any cap would show.
+> - With the cap of 5 set before a matching instance started serving the partition, all 60 waiting tasks started within 150 milliseconds.
+> - After the cap was changed to 6 while the same matching instance was serving the partition, a second batch of tasks was dispatched at about 6 tasks per second.
+> - On a new task queue, whose partition was first served with the cap already at 6, all 60 waiting tasks again started within 150 milliseconds.
+> - On a second task queue, `admin.matchingNamespaceTaskqueueToPartitionDispatchRate` was set to 6 and enforced at 6 tasks per second. After both matching instances were restarted, with the cap still at 6, all 40 waiting tasks on that task queue started within 150 milliseconds.
+
+**A per-partition cap of `0` is not the best way to stop a task queue on purpose.** Setting `admin.matchingNamespaceTaskqueueToPartitionDispatchRate` or `admin.matchingNamespaceToPartitionDispatchRate` to `0` stops SDK workers from receiving tasks from every task queue the setting covers. Two things make a cap of `0` harder to use than a limit of `0` set with `UpdateTaskQueueConfig`:
+
+- **Setting the cap to `0` may not stop the task queue.** On server v1.29.0 through v1.32.3, a matching instance that starts serving a partition after the cap was set to `0` ignores the cap, so SDK workers polling that partition keep receiving tasks.
+- **Setting the cap back from `0` does not start the task queue again right away.** Tasks that waited while the cap was `0` keep waiting until a new poll from an SDK worker, or a new task, reaches the partition. The test cluster result below shows how long that took.
+
+**To stop a task queue on purpose, set a limit of `0` with `UpdateTaskQueueConfig`.** SDK workers then receive no tasks from that task queue, and the tasks wait in the backlog. When the limit is removed, SDK workers receive the waiting tasks right away.
+
+> **Test cluster result:** a per-partition cap of `0` set while the partition was being served stopped dispatch, and removing the cap restarted dispatch only about 45 seconds later.
+>
+> - **Goal:** check what a per-partition cap of `0` does, and how fast dispatch restarts when the cap is removed.
+> - **Setup:** server v1.32.2, 4 task queue partitions, Go SDK workers holding 20 polls open, and 20 activity tasks. `admin.matchingNamespaceTaskqueueToPartitionDispatchRate` was set to `0` for that activity task queue only, while its partitions were being served.
+> - While the cap was `0`, no task was dispatched, and all 20 tasks waited.
+> - After the cap was removed, no task was dispatched for about 44 seconds. Then 17 tasks started at once, and the last 3 about 7 seconds later.
+> - On another task queue, `admin.matchingNamespaceToPartitionDispatchRate` was set to `0` before its partitions were first served. All 20 tasks started within 41 milliseconds.
+
+> **Recommendation:** on server v1.29.0 through v1.32.3, if a task queue needs a dispatch limit, set the task queue's rate limit with `UpdateTaskQueueConfig` or with the SDK worker option. Do not rely on the per-partition cap to limit dispatch on those versions.
+
+**An activity task queue can also limit each fairness key separately.** A fairness key is a value set on each activity task (the `fairness_key` field of the task's priority) that groups tasks, for example by customer. The limit is set with `UpdateTaskQueueConfig`, using the Temporal CLI command `temporal task-queue config set --task-queue <name> --task-queue-type activity --fairness-key-rps-limit-default <tasks per second>` (server v1.29.0+, CLI v1.6.0+). The fairness key limit works like the task queue's rate limit in four ways:
+
+- The fairness key limit is split evenly across the read partitions.
+- After a quiet period, the tasks for one fairness key can briefly start faster than the fairness key limit, because each partition can start a few tasks for that key at once. For example, with a fairness key limit of 5 tasks per second on 4 partitions, up to 8 tasks for one key can start at once, 2 from each partition. On 1 partition, up to 6 can start at once. The burst table in [Defaults and Sizing](#defaults-and-sizing) has the formula.
+- A key whose tasks carry a fairness weight (the `fairness_weight` field) gets the fairness key limit multiplied by that weight. A weight of 2 doubles the limit for that key.
+- The fairness key limit applies on the priority matcher even with `matching.enableFairness` off (see [Which Matcher Are You On?](#which-matcher-are-you-on-classic-vs-priority)). The classic matcher does not enforce it.
+
+> **Test cluster result:** with fairness off, the fairness key limit held each key to its limit, and a weight of 2 doubled the limit for one key.
+>
+> - **Goal:** check whether the fairness key limit applies on the priority matcher with `matching.enableFairness` off, and how the fairness weight changes it.
+> - **Setup:** server v1.32.2, priority matcher, `matching.enableFairness` off, one task queue partition, a fairness key limit of 2 tasks per second, and activity tasks spread over fairness keys A and B.
+> - Keys A and B were each dispatched at 2 tasks per second.
+> - With the tasks for key A carrying a fairness weight of 2, key A was dispatched at about 4 tasks per second, and key B stayed at 2.
+
+**A task's priority does not raise the fairness key limit.** The matching service tracks the fairness key limit by fairness key only, and the task's priority key (the `priority_key` field) is not part of it. Tasks with a higher priority are dispatched before the key's other tasks, but all of the key's tasks together still get no more than the fairness key limit. To give one fairness key a higher limit, use a fairness weight, not a priority key.
+
+**The task queue's rate limit and the fairness key limit both limit how many tasks start each second, not how many activities run at the same time.** With activities that take several seconds each, many activities for one key can be running at the same time. A downstream system that can take only a fixed number of requests at once needs that number enforced somewhere else, because neither limit enforces it.
+
+> **Test cluster result:** with tasks for one fairness key spread over 5 priority keys, the key stayed at its fairness key limit of 5 tasks per second after a first burst of 8.
+>
+> - **Goal:** check whether priority keys raise the fairness key limit, and how many tasks for one key start at once on 4 partitions.
+> - **Setup:** server v1.32.2, priority matcher, `matching.enableFairness` off, and 4 task queue partitions. A fairness key limit of 5 tasks per second was set with `UpdateTaskQueueConfig`, and Go SDK workers held 20 polls open. Then 60 activity tasks for fairness key A were scheduled at once, spread over priority keys 1 to 5. The test was run twice.
+> - In both runs, 8 tasks started within 30 milliseconds, and 12 within the first second.
+> - Over the next 4 seconds, 20 more tasks started in each run, 5 per second on average. In single seconds, up to 8 tasks started, because each partition dispatches its share of the limit on its own.
+
+[Defaults and Sizing](#defaults-and-sizing), next, uses the task queue's rate limit and the per-partition cap to size partitions, because the two together decide how many tasks per second a task queue can dispatch.
+
+---
+
 ## Defaults and Sizing
 
 - **Default: 4 partitions** — `matching.numTaskqueueReadPartitions` and `matching.numTaskqueueWritePartitions` both default to 4 for a **normal** task queue (your own workflow and activity queues).
 - **Each loaded partition also makes one database read a minute, even with no tasks**, to confirm which matching instance owns it. [Idle Cluster Resource Utilization](./idle-cluster-resource-utilization.md#32-database-calls-made-once-for-the-whole-cluster) shows what that adds for the worker service's own internal task queues.
 - More partitions can raise a task queue's throughput ceiling, but each one adds load on the matching hosts. Increase only when the queue needs it — see [When to Increase Partitions](#when-to-increase-partitions).
 - For low-traffic task queues, reducing partitions down to 1 can be beneficial to reduce resource consumption on matching hosts.
-- Setting partitions to 1 also gives the strictest activity-dispatch rate control. A per–task-queue limit like the SDK's `taskQueueActivitiesPerSecond` is split across the read partitions and enforced independently on each: a partition dispatches at `rate ÷ numReadPartitions`, with its burst rounded **up** to `ceil(rate ÷ numReadPartitions)`. Because each partition's limiter runs on its own, the combined burst can reach `ceil(rate ÷ numReadPartitions) × numReadPartitions`, which overshoots the target whenever the rate doesn't divide evenly.
-  - **Example:** `taskQueueActivitiesPerSecond = 10` over **4** partitions → `ceil(10 ÷ 4) = 3` per partition → up to `3 × 4 = 12` activities can dispatch in a burst.
-  - With **1** partition → `ceil(10 ÷ 1) = 10` → burst is exactly the configured rate.
-  - So one partition is the only way to enforce the limit precisely. More partitions keep the sustained rate near the target but let short bursts run above it.
-- **The rate limit and the partition count set a *combined* ceiling — size them together.** A queue's real dispatch ceiling is **`min(taskQueueActivitiesPerSecond, numReadPartitions × sustainable-per-partition-rate)`**. Because `taskQueueActivitiesPerSecond` is a *per-queue* limit split evenly across partitions (`rate ÷ numReadPartitions`), the **aggregate is fixed regardless of partition count** — adding partitions just gives each a smaller slice of the same total. As a conservative planning figure, size each partition at about **~500 tasks/s** (headroom below the 1,000/s per-partition hard cap `admin.matchingNamespaceTaskqueueToPartitionDispatchRate`; real sustainable throughput is DB-bound, so this is a rule of thumb, not a guarantee).
-  - **Setting the rate above `numReadPartitions × ~500` is wasted** — the partitions gate you first, so the extra headroom in the number does nothing. If the downstream genuinely needs a higher rate, raise the *partition count too*, or the smaller of the two silently wins. **Example:** `taskQueueActivitiesPerSecond = 3000` over **4** partitions can't be reached — 4 partitions deliver only ~2,000/s conservatively — so the effective cap is ~2,000, not 3,000; to actually use 3,000 you'd run ~6 partitions.
+- **Setting partitions to 1 also gives the closest control over the task queue's rate limit** (see [Where a Task Queue's Dispatch Rate Limit Comes From](#where-a-task-queues-dispatch-rate-limit-comes-from)). Each read partition enforces its own share of the task queue's rate limit, which is the limit divided by `matching.numTaskqueueReadPartitions`. After a quiet period, each partition can start a few tasks at once before the partition falls back to its share of the limit. Those tasks add up across the partitions, so the whole task queue can briefly go above the limit. How many tasks one partition can start at once depends on the matcher (see [Which Matcher Are You On?](#which-matcher-are-you-on-classic-vs-priority)):
 
-> This playbook helps you decide whether a task queue's partition count should change — see [When to Increase Partitions](#when-to-increase-partitions) and [How to Decrease Partitions](#how-to-decrease-partitions).
+  | Matcher | Burst per partition | Limit of 10 tasks per second on 4 partitions | Limit of 10 tasks per second on 1 partition |
+  |---|---|---|---|
+  | Priority matcher, the default from v1.31.0 | `floor(limit ÷ numReadPartitions) + 1` | floor(10 ÷ 4) + 1 = 3 per partition, up to 3 × 4 = 12 for the task queue | floor(10 ÷ 1) + 1 = 11 |
+  | Classic matcher | `ceil(limit ÷ numReadPartitions)` | ceil(10 ÷ 4) = 3 per partition, up to 3 × 4 = 12 for the task queue | ceil(10 ÷ 1) = 10 |
+
+  `floor` rounds down to a whole number, and `ceil` rounds up. The two formulas give different bursts whenever the limit divides evenly by the number of read partitions. For example, a limit of 10 tasks per second on 2 partitions gives a burst of 6 + 6 = 12 on the priority matcher and 5 + 5 = 10 on the classic matcher.
+
+  **One partition keeps bursts closest to the task queue's rate limit**, at most one task over on the priority matcher and none over on the classic matcher. More partitions keep the rate over several seconds near the limit, but let short bursts go further over it.
+
+  > **Test cluster result:** on the priority matcher, a limit of 10 tasks per second let 11 tasks through at once on 1 partition, and 11 or 12 on 4 partitions.
+  >
+  > - **Goal:** measure how many tasks start at once after a quiet period, under a limit of 10 tasks per second.
+  > - **Setup:** server v1.32.2, priority matcher, Go SDK workers holding 20 polls open, a limit of 10 tasks per second set with `UpdateTaskQueueConfig`, and more activity tasks scheduled at once than the limit allows in one second. The 1-partition test and the 4-partition test were each run twice.
+  > - On 1 partition, 11 tasks started at once in both runs, followed by 10 tasks per second.
+  > - On 4 partitions, 12 tasks started at once in one run and 11 in the other.
+
+- **The task queue's rate limit and the partition count together decide how many tasks per second a task queue can dispatch, so size them together.** A task queue dispatches no more than the lower of two numbers:
+  - the task queue's rate limit;
+  - the number of read partitions × the number of tasks per second one partition can sustain.
+
+  Adding partitions does not raise the task queue's rate limit. The limit is split evenly across the read partitions, so each new partition only gets a smaller share of the same total. How many tasks per second one partition can sustain depends mostly on the database, because tasks that wait in the backlog are written to the database and read back (see [How a partition's throughput works](#how-a-partitions-throughput-works)). As a planning number, size each partition for about **500 tasks per second**, half the default per-partition cap of 1,000. The planning number is a rule of thumb, not a guarantee.
+
+  **A task queue's rate limit above the number of read partitions × 500 tasks per second is more than the partitions are planned for.** The partitions then limit the task queue before its rate limit does. If the downstream system behind the SDK workers needs a higher rate, raise the partition count as well. For example, a limit of 3,000 tasks per second on 4 partitions is planned for only 4 × 500 = 2,000 tasks per second. To plan for 3,000, run 3,000 ÷ 500 = 6 partitions.
+
+[How to Increase Partitions](#how-to-increase-partitions), next, gives the steps for raising a task queue's partition count without stranding tasks. [When to Increase Partitions](#when-to-increase-partitions) and [How to Decrease Partitions](#how-to-decrease-partitions) cover when a task queue needs more partitions and how to lower the count.
 
 ---
 
@@ -315,7 +452,9 @@ These signals are on the companion dashboard — per partition for backlog & wri
 
 ### How a partition's throughput works
 
-A partition's real limit is the **slowest** of the three paths in the card above. There's also a configured dispatch cap (`admin.matchingNamespaceTaskqueueToPartitionDispatchRate`, 1,000/s), but a partition only reaches it if the physical work keeps up — and sync match (path 1), an in-memory hand-off, is usually far faster than the two **backlog** paths, which go through the database. So the thing to size for is the backlog paths: write, then read + dispatch.
+A partition's real limit is the **slowest** of the three paths in the card above. Sync match (path 1) hands a task to a waiting poll in memory, and is usually much faster than the two **backlog** paths, which go through the database. So size for the backlog paths, writing tasks to the database and then reading them back and dispatching them.
+
+**The per-partition cap is a separate upper limit that a partition reaches only if all three paths keep up.** The per-partition cap is `admin.matchingNamespaceTaskqueueToPartitionDispatchRate`, 1,000 tasks per second by default. On server v1.29.0 through v1.32.3 the per-partition cap is often not enforced at all, as [Where a Task Queue's Dispatch Rate Limit Comes From](#where-a-task-queues-dispatch-rate-limit-comes-from) explains.
 
 A task only falls to the backlog when sync match can't place it. Matching first holds it for up to `matching.syncMatchWaitDuration` (200ms) hoping a poller frees up; if none does, it spools the task to the database so it isn't lost while it waits. And once the backlog head is older than `matching.backlogNegligibleAge` (5s), matching stops sync-matching altogether and spools straight to the backlog, to keep dispatch roughly in order. Those backlog writes and reads are batched (up to 100 tasks per write, 1,000 per read) but still database round-trips — far slower than an in-memory hand-off.
 
@@ -331,8 +470,10 @@ There's no single "add partitions now" metric — you'll generally just see late
 **Backlog read + dispatch (path 3) — can it drain the backlog fast enough?**
 **Watch: Approximate Backlog Count** and **Approximate Backlog Age by Partition** (`approximate_backlog_count` / `approximate_backlog_age_seconds`). Bad looks like a backlog that **keeps growing and won't drain** — a short one that forms and clears is normal. There's no single metric for this ceiling, so confirm with **Async Match Latency by Partition** (`asyncmatch_latency`) climbing at the same time: together they mean tasks are arriving faster than the partition can read them back out and hand them to pollers.
 
-**Sync match (path 1) — usually fine, rarely the real limit.**
-There's no easy direct view of this one. Mostly you read it off the same **Approximate Backlog Count / Age by Partition** panels — when a partition maxes its dispatch cap (`admin.matchingNamespaceTaskqueueToPartitionDispatchRate`, 1,000/s), the overflow just spools to the backlog. For a *direct* read on the default (priority) matcher, the **Dispatch Rate-Limiting by Partition** panel shows it — but it's **opt-in**, empty unless `matching.enablePollerScalingDecisionMetrics` is on (see [References](#references)). (On the classic matcher the signal is `sync_throttle_count`, which isn't on this dashboard.)
+**Sync match (path 1) is usually fine and rarely the real limit.**
+No panel shows this path directly. Read it off the same **[Approximate Backlog Count by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** and **[Approximate Backlog Age by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** panels. When a partition reaches the task queue's rate limit or the per-partition cap, sync match cannot hand out tasks in time, and the tasks wait in the backlog instead.
+
+No released server version emits a metric for dispatch rate limiting on the default priority matcher. To check the task queue's rate limit, use the signs under the table in [what to check before you increase partitions](#recommendations-before-you-increase).
 
 ### Recommendations: before you increase
 
@@ -343,12 +484,29 @@ Adding partitions helps in **one** situation: a partition's own **write** or **r
 | Write throttling **with** rising **Task Write Latency** | the database write path itself | Scale the database — every partition writes to the *same* DB, so more of them won't help |
 | Write throttling but **Task Write Latency** looks fine | the per-host persistence cap (`matching.persistenceMaxQPS`, 3,000/host) | If the DB has headroom, raise the cap or add matching hosts; a larger `matching.maxTaskBatchSize` (100) also drains the write buffer in fewer round-trips |
 | High **Schedule to Start Latency** while the backlog is small or empty | too few worker pollers — not matching | Raise poller / slot counts. More partitions would spread the same pollers thinner, sending *more* tasks to the root before a worker picks them up |
-| Per-partition **dispatch pinned at `taskQueueActivitiesPerSecond ÷ numReadPartitions`** while a **backlog persists** and **pollers sit idle** (`service_pending_requests` high) | the per-queue dispatch rate limit is capping throughput — often **intentional** (e.g. protecting a downstream) | Neither pollers nor partitions help: the cap is per-queue and split across partitions, so adding partitions only shrinks each slice. Raise `taskQueueActivitiesPerSecond` **only if the downstream can absorb more**; otherwise the backlog is the intended metering — and the idle pollers can be scaled down |
+| A backlog stays while SDK workers' polls wait, and the task queue dispatches at about its rate limit | the task queue's rate limit, often set on purpose to protect a downstream system | Neither more pollers nor more partitions help. See **When the task queue's rate limit is the bottleneck**, under this table |
 | High **Persistence Latency** (Update / CreateWorkflowExecution) | the history → database write path | Address the database; adding partitions doesn't touch this path |
 | **Busy Workflow Throttling** climbing | workflow-level lock contention on history (`history.cacheNonUserContextLockTimeout`) | Not a matching bottleneck — partitions won't help |
 | Matching hosts already hot (CPU / memory) | matching-fleet capacity | Scale out matching hosts first — each partition is loaded and served in memory on a host |
 
-If none of these fit — a **write** or **backlog** panel shows a partition saturated while the DB and matching hosts have headroom — then adding partitions is the right move: more parallel write and read loops, spread across more hosts.
+**When the task queue's rate limit is the bottleneck.** The task queue's rate limit is the bottleneck when the following show at the same time:
+
+- **[Approximate Backlog Count by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** stays above zero.
+- **[Waiting Worker Polls by Partition (v1.32.0+)](../observability/dashboards/server/task-queue-partitions-readme.md#row-5--server-managed-partitions-and-backlog-routing-v1320)**, or **[Total Concurrent Pollers](../observability/dashboards/server/temporal-server-readme.md#15-pollers)** on servers before v1.32.0, shows SDK workers' polls waiting for tasks.
+- The **TasksDispatchRate** column of the Temporal CLI command `temporal task-queue describe --task-queue <name> --task-queue-type activity` holds at about the task queue's rate limit.
+
+Adding pollers or partitions does not help, because the task queue's rate limit is split across the partitions. To raise the task queue's rate limit:
+
+- **Find where the limit was set** with the Temporal CLI command `temporal task-queue config get`. If `config get` shows a limit, change that limit with the Temporal CLI command `temporal task-queue config set`. If `config get` shows no limit, change the SDK worker option instead. [Where a Task Queue's Dispatch Rate Limit Comes From](#where-a-task-queues-dispatch-rate-limit-comes-from) shows both ways.
+- **Raise the limit only if the downstream system can take more.** Otherwise the backlog is the intended pacing, and the idle pollers can be scaled down.
+
+> **Test cluster result:** with a backlog, the **TasksDispatchRate** column of the Temporal CLI command `temporal task-queue describe` held at the task queue's rate limit.
+>
+> - **Goal:** check that the Temporal CLI command `temporal task-queue describe` shows when a task queue is held at its rate limit.
+> - **Setup:** server v1.32.2, 4 task queue partitions, a limit of 5 tasks per second set with `UpdateTaskQueueConfig`, Go SDK workers holding 20 polls open, and 300 activity tasks scheduled at once.
+> - While the backlog drained from 184 to 56 tasks, **TasksDispatchRate** read 5.29 and then 5.11 tasks per second.
+
+**If no row of the table above matches, adding partitions is the right move.** Adding partitions is right when a panel in the **[Per-Partition Backlog](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** or **[Backlog Write](../observability/dashboards/server/task-queue-partitions-readme.md#row-3--backlog-write-path-2-ceiling)** row of the Task Queue Partitions dashboard shows a partition at its limit, while the database and the matching hosts still have room. More partitions give more parallel write and read loops, spread across more matching hosts.
 
 **And even then, partitions won't drain a backlog that already exists** — they only let *new* work skip ahead of the old pile. This one trips people up often enough to have its own section: see [Adding Partitions Won't Drain an Existing Backlog](#adding-partitions-wont-drain-an-existing-backlog).
 
@@ -362,14 +520,25 @@ A partition's backlog is never moved to another partition. A task stays on the p
 
 New partitions only affect new tasks: they give new work somewhere else to land, so it isn't queued behind the existing backlog. There is a trade-off. A new partition starts with no tasks of its own, so its pollers are forwarded to partitions that do have tasks, and that forwarding is rate-limited (`matching.forwarderMaxOutstandingPolls`, 1 in-flight poll per partition; `matching.forwarderMaxRatePerSecond`, 10 per second). Spreading the same number of pollers across more partitions can reduce the overall dispatch rate rather than raise it.
 
-A backlog drains as its partitions are read and their tasks dispatched to workers, so two things gate the drain rate:
+A backlog shrinks as its partitions are read and their tasks are dispatched to SDK workers, so two things decide how fast the backlog shrinks:
 
 - **Worker capacity.** If there aren't enough pollers or activity slots to take tasks as fast as they can be read, the backlog drains slowly regardless of anything else. Add pollers or activity slots, or use faster workers.
-- **Rate limits on the drain path.** Reading the backlog out of the database is capped by `matching.persistenceMaxQPS` (3,000 qps per matching host, plus `matching.persistenceNamespaceMaxQPS` per namespace), and dispatch to pollers is capped per partition by `admin.matchingNamespaceTaskqueueToPartitionDispatchRate` (1,000/s). If a throttling signal is firing while the database and matching hosts still have headroom, raising the limit that's binding lets the backlog drain faster. If the underlying resource is already at its limit, raising a cap does not help.
+- **Rate limits on reading and dispatching backlog tasks.** Three kinds of limit can slow how fast a backlog shrinks:
+  - **Database reads.** `matching.persistenceMaxQPS` limits each matching host to 3,000 database requests per second by default, and `matching.persistenceNamespaceMaxQPS` can set a lower limit for one namespace on each host. `matching.persistenceNamespaceMaxQPS` is `0` by default, which means one namespace can use the whole per-host limit.
+  - **The task queue's rate limit.** A limit set with `UpdateTaskQueueConfig` or with an SDK worker option also applies to tasks read from the backlog. The paragraph **When the task queue's rate limit is the bottleneck**, under the table in [what to check before you increase partitions](#recommendations-before-you-increase), shows how to tell when the task queue's rate limit holds a backlog back.
+  - **The per-partition cap.** `admin.matchingNamespaceTaskqueueToPartitionDispatchRate`, 1,000 tasks per second for each partition by default, also applies to tasks read from the backlog. On server v1.29.0 through v1.32.3 the per-partition cap is often not enforced, as [Where a Task Queue's Dispatch Rate Limit Comes From](#where-a-task-queues-dispatch-rate-limit-comes-from) explains.
 
-So the order is: check the throttling panels, add worker capacity, and raise a binding rate limit only if the resource behind it has room. On the dashboard, Approximate Backlog Count / Age by Partition should come down as you do this; if it does not move, the partitions are at their read + dispatch ceiling (see [How a partition's throughput works](#how-a-partitions-throughput-works)), which more partitions would not change.
+  If one of these limits keeps the backlog from shrinking while the database and the matching hosts still have room, raising that limit lets SDK workers receive the waiting tasks sooner. If the database or the matching hosts are already at their own limit, raising a rate limit does not help.
 
-In short: add partitions to raise steady-state throughput before a backlog forms. To reduce a backlog that already exists, add worker capacity and clear any throttling on the drain path.
+**To shrink a backlog that already exists, work through these three steps in order:**
+
+1. Check whether one of the rate limits above keeps the backlog from shrinking. For the task queue's rate limit, use the signs in [what to check before you increase partitions](#recommendations-before-you-increase).
+2. Add pollers or activity slots if the SDK workers cannot take tasks as fast as they can be read.
+3. Raise a rate limit only if the database, the matching hosts or the downstream system behind that rate limit has room.
+
+**[Approximate Backlog Count by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** and **[Approximate Backlog Age by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** should come down as you work through these steps. If both panels stay flat, the partitions are at the limit of how fast they can read tasks from the database and dispatch them, as [How a partition's throughput works](#how-a-partitions-throughput-works) explains. More partitions would not raise that limit for the existing backlog.
+
+**In short, add partitions to raise a task queue's throughput before a backlog forms.** To shrink a backlog that already exists, add worker capacity and raise any rate limit that keeps the backlog from shrinking.
 
 ---
 
@@ -379,9 +548,14 @@ Open the dashboard on the queue you changed (`namespace` / `taskqueue` / `task_t
 
 1. **The new partitions are receiving and dispatching work.** After you raise write, **Tasks Added by Partition** should climb on the new high-index partitions (`Read-1 … newRead-1`). That's the direct confirmation they're in use — it stays non-zero even when a partition sync-matches everything and shows no backlog (so a new partition with zero backlog is fine, not a problem). Two failure signatures: if **Tasks Added** stays flat on a new partition, tasks aren't landing there and the write-count change didn't take; if **Tasks Added** climbs but that partition's **Approximate Backlog Age by Partition** also climbs and won't drain, tasks are landing but no worker is polling it — the read-count change didn't propagate, or workers didn't reconnect.
 
-2. **The signal you acted on is receding.** Whatever drove the increase should ease on its panel: **Async Match Latency by Partition** falling, the backlog draining, or — if you enabled it — **Dispatch Rate-Limiting by Partition** dropping toward zero. (On the classic matcher, the equivalent is `sync_throttle_count` easing, which isn't on this dashboard.)
+2. **The signal you acted on is receding.** Whatever drove the increase should ease on its panel. **[Async Match Latency by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-2--sync-match--dispatch-path-1-ceiling)** should fall, or the backlog on **[Approximate Backlog Count by Partition](../observability/dashboards/server/task-queue-partitions-readme.md#row-1--per-partition-backlog-drain--writeread-detection)** should shrink.
 
-3. **The write count didn't end up higher than the read count.** Workers only poll partitions up to the read count, so if the write count is higher, tasks land on the extra partitions that nobody polls and they build a backlog that never drains. On the backlog panels this looks like a higher-numbered partition whose backlog keeps climbing and won't come down. If you see it, the read count is set too low for the write count — fix it with [Detecting and Fixing a `Write > Read` Misconfiguration](#detecting-and-fixing-an-existing-write--read-misconfiguration).
+3. **The write count didn't end up higher than the read count.** SDK workers only poll partitions up to the read count. If the write count is higher, tasks also land on partitions at or above the read count, which no SDK worker polls directly. What happens to those tasks depends on whether the partition stays loaded on a matching instance:
+
+   - While the partition stays loaded, the partition passes its tasks on to a partition that is polled, so the tasks reach SDK workers late.
+   - If the partition unloads before its tasks are passed on, the tasks wait in the database until the partition loads again.
+
+   On the backlog panels this looks like a higher-numbered partition whose backlog stays up or keeps climbing. If you see a backlog like that, the read count is set too low for the write count. Fix the counts with [Detecting and Fixing an Existing `Write > Read` Misconfiguration](#detecting-and-fixing-an-existing-write--read-misconfiguration).
 
 ---
 
@@ -445,9 +619,14 @@ Partitions aren't free — each is held in memory on a matching host and needs p
 
 Only decrease for this reason when **no partition is at its throughput ceiling** — if a partition is backlog-bound, you need *more* capacity, not fewer (see [When to Increase Partitions](#when-to-increase-partitions)).
 
-### You want a per-task-queue rate limit to be exact
+### You want the closest control over a task queue's rate limit
 
-A single partition is the only way to enforce a per-task-queue dispatch limit *precisely*. An SDK rate like `taskQueueActivitiesPerSecond` is split across the read partitions, so with several partitions short-term dispatch can burst above your target; on one partition it's exact (the math is in [Defaults and Sizing](#defaults-and-sizing)). If precise rate control matters more than parallelism for a queue, run it on a single partition.
+**One read partition keeps bursts closest to the task queue's rate limit.** The task queue's rate limit is split across the read partitions, and after a quiet period each partition can start a few tasks at once. With several partitions, those tasks add up, so the task queue can briefly go further above the limit. On one partition, a burst goes over the limit by at most one task:
+
+- On the priority matcher, the default from v1.31.0, a burst goes over the limit by one task.
+- On the classic matcher, a burst does not go over the limit.
+
+[Defaults and Sizing](#defaults-and-sizing) has the burst formula for each matcher. If close control of the rate matters more than throughput for a task queue, run the task queue on a single partition.
 
 **Before you decrease:**
 
@@ -685,7 +864,7 @@ matching.partitionScaler:
 **Partitions above the dynamic config read count.** If the scaler was managing more partitions than `matching.numTaskqueueReadPartitions`, the extra partitions are no longer polled directly, the same situation as a [`Write > Read` misconfiguration](#detecting-and-fixing-an-existing-write--read-misconfiguration):
 
 - While one of those partitions stays loaded on a matching instance, it passes its waiting tasks to partitions that are polled, and its backlog drains. On a test cluster where the scaler was managing 8 partitions and dynamic config set 4, about 1,400 tasks waiting on each of partitions 4 to 7 reached workers within about 75 seconds of turning the scaler off.
-- If one of those partitions unloads before its backlog has drained, its tasks wait in the database until the partition loads again. A partition unloads after `matching.maxTaskQueueIdleTime` (5 minutes by default) with no polls and no new tasks. [The fix](#the-fix) for a `Write > Read` misconfiguration loads it again.
+- If one of those partitions unloads before its backlog has drained, its tasks wait in the database until the partition loads again. A partition unloads after `matching.maxTaskQueueIdleTime` (5 minutes by default) with no polls and no new tasks. [Raising the Read Count to Match the Write Count](#raising-the-read-count-to-match-the-write-count) loads that partition again.
 
 > **Recommendation: before turning the partition scaler off, set the dynamic config counts to the count the server is using.** Read the current count on **Server-Managed Partition Count (v1.32.0+)**, set `matching.numTaskqueueReadPartitions` and `matching.numTaskqueueWritePartitions` to it for the queue (the scaler ignores them while it is on), then set `Enabled` to `false`. No partition leaves the read range, so no backlog has to move. To run with fewer partitions afterwards, follow [How to Decrease Partitions](#how-to-decrease-partitions).
 
@@ -701,9 +880,9 @@ Each sign below is something you can see on a dashboard panel — named in the f
 
 | Sign on the dashboard | What it means | What to do |
 |---|---|---|
-| A higher-numbered partition keeps building a backlog that won't drain, and/or latency climbs — **Approximate Backlog Count / Age by Partition**, **Schedule to Start Latency** | The write count ended up higher than the read count, so that partition gets tasks but no worker polls it — its tasks have to be forwarded to a partition that *is* polled, which adds delay | Raise `matching.numTaskqueueReadPartitions` so it's ≥ the write count — see [the fix](#the-fix) |
+| A higher-numbered partition holds a backlog that stays up or keeps climbing, and/or latency climbs — **Approximate Backlog Count / Age by Partition**, **Schedule to Start Latency** | The write count ended up higher than the read count, so that partition gets tasks but no worker polls it — its tasks have to be forwarded to a partition that *is* polled, which adds delay | Raise `matching.numTaskqueueReadPartitions` so it's ≥ the write count — see [Raising the Read Count to Match the Write Count](#raising-the-read-count-to-match-the-write-count) |
 | After an **increase**, the new partitions stay empty or latency got worse instead of better — **Tasks Added by Partition** flat on the new partitions, **Schedule to Start Latency** / **Async Match Latency by Partition** up | The change didn't reach the workers: the read change didn't propagate to all matching hosts, or workers didn't reconnect to poll the new partitions | Confirm the read change propagated and workers reconnected, and that write ≤ read |
-| After an **increase**, the throttle you were acting on didn't budge — **Task Write Throttle Count** / **Dispatch Rate-Limiting by Partition** flat (on the classic matcher, `sync_throttle_count`) | Matching partitions weren't the bottleneck | It's a worker problem, not a partition one — check **Schedule to Start Latency** and add pollers or activity slots |
+| After an **increase**, **Task Write Throttle Count by Partition** keeps the same rate | The partitions were not what slowed task writes. Every partition writes to the same database, so more partitions do not help when the database, or the matching service's limit on database requests, is slowing the writes | Check **Task Write Latency by Partition**. Rising write latency means the database is the bottleneck. Steady write latency means the per-host limit `matching.persistenceMaxQPS` is the bottleneck. See [Recommendations: before you increase](#recommendations-before-you-increase) |
 | After a **decrease**, a partition you removed still shows a backlog — **Approximate Backlog Count / Age by Partition** | You lowered the read count before it finished draining, so its leftover tasks now have no worker polling them | Raise the read count to reload and drain it; next time, wait for the drain before lowering read |
 | Most polls wait on one or two partitions on **Waiting Worker Polls by Partition (v1.32.0+)**, moving to others about every 23 seconds, while **Schedule to Start Latency (queue)** stays high and does not fall when workers are added | `BacklogCap` is above 0 and polls are following backlog counts up to one refresh old, a [backlog swap](#routing-by-backlog-with-backlogcap) | Set `BacklogCap` to 0 for the queue. See [Routing by Backlog with `BacklogCap`](#routing-by-backlog-with-backlogcap) |
 | After **turning the partition scaler off**, a partition at or above the new read count still shows a backlog on **Approximate Backlog Count by Partition** | The scaler was managing more partitions than `matching.numTaskqueueReadPartitions`, and that partition is outside the read range now | Raise `matching.numTaskqueueReadPartitions` to cover it. See [Turning the Partition Scaler Off](#turning-the-partition-scaler-off) |
@@ -712,7 +891,7 @@ Each sign below is something you can see on a dashboard panel — named in the f
 
 ## Reading the Metrics
 
-Three reasons the numbers might not show what you expect. (Turning the per-partition metrics *on* is covered up front, under [References](#references) → **Turning on the per-partition metrics**.)
+Three reasons the numbers might not show what you expect. (Turning the per-partition metrics *on* is covered in [Using the Dashboard with This Playbook](#using-the-dashboard-with-this-playbook).)
 
 ### Backlog age can read 0 even when it isn't
 
@@ -744,7 +923,12 @@ How often the backlog panels update is now covered. [Activity queues can look em
 
 ### Activity queues can look empty: eager dispatch
 
-This affects **activity** task queues only. When `system.enableActivityEagerExecution` is on (server default `true`) and the SDK worker requests eager dispatch (the default in Go and Java), an activity scheduled during a workflow task is handed straight back to the completing worker **inline in the workflow-task response** — it never reaches the matching task queue. So an activity queue can show **flat, empty per-partition metrics even under heavy load**: no `approximate_backlog_*`, no `asyncmatch_latency`, no `task_schedule_to_start_latency` for `task_type="Activity"`.
+Eager dispatch affects **activity** task queues only, and happens when both of the following are true:
+
+- The server setting `system.enableActivityEagerExecution` is on. The setting is `true` by default from server v1.32.0, and `false` by default on earlier releases.
+- The SDK worker asks for eager dispatch. Go and Java SDK workers ask for eager dispatch by default.
+
+An activity scheduled during a workflow task is then handed straight back to the SDK worker that completed the workflow task, inside the server's reply to that workflow task. The activity never reaches the matching task queue. So an activity queue can show **flat, empty per-partition metrics even under heavy load**. The metrics `approximate_backlog_*`, `asyncmatch_latency` and `task_schedule_to_start_latency` show nothing for `task_type="Activity"`.
 
 **Because eager activities bypass matching entirely, changing partition counts does nothing for them.** Partitions only matter for activities that fall back to the task queue — which happens when the worker has no free activity slot, or when eager is disabled.
 
@@ -762,13 +946,13 @@ A task queue can end up with the **write count higher than the read count** — 
 
 **They can get stuck in one case:** if an unpolled partition goes idle and unloads (`matching.maxTaskQueueIdleTime`, 5 min) while still holding a backlog, that backlog waits in the database until the partition loads again — and with no polls and no new writes, it may not reload promptly. You can catch it coming, though: a partition heading there shows a **backlog age that climbs and won't drain** on **Approximate Backlog Age by Partition**. A rising per-partition backlog age (`approximate_backlog_age_seconds`) is a good thing to alert on — it flags a `Write > Read` stall and any other non-draining backlog alike, and there's a ready-to-adapt rule for it in [Alert 88](../observability/alerts/server/alerts-index.md#alert-88--task-queue-partition-backlog-not-draining). Rising **Schedule to Start Latency** is the broader "tasks aren't getting picked up" catch-all. The fix is simple, so it's worth correcting rather than living with.
 
-### How to confirm
+### Checking the Partition Counts and the Backlog Above the Read Count
 
 1. Compare the two counts for the queue — `matching.numTaskqueueReadPartitions` vs `matching.numTaskqueueWritePartitions` (check the global default *and* any per-namespace / per-task-queue override). Write higher than read is the misconfiguration.
-2. On the dashboard, open **Approximate Backlog Count / Age by Partition** and look at the higher-numbered partitions (index ≥ the read count). A backlog sitting on one of those confirms it. (Per-partition metrics must be on — see [References](#references).)
+2. On the dashboard, open **Approximate Backlog Count / Age by Partition** and look at the higher-numbered partitions (index ≥ the read count). A backlog sitting on one of those confirms it. The per-partition metrics must be on for these panels to show data. [Using the Dashboard with This Playbook](#using-the-dashboard-with-this-playbook) shows how to turn them on.
 
-### The fix
+### Raising the Read Count to Match the Write Count
 
 Raise `matching.numTaskqueueReadPartitions` so it's **≥** the write count. Those partitions now fall in the range workers poll, so pollers read them directly — the forwarding latency goes away, and any partition that had unloaded with a leftover backlog reloads and drains. From there, decide your real target; if you want fewer partitions, use the [decrease procedure](#how-to-decrease-partitions).
 
-If any tasks expired (hit their schedule-to-start timeout) while delayed, re-drive the affected workflows with `tdbg workflow refresh-tasks` (alias `rt`) — it regenerates a workflow's tasks from its current state and re-submits them. Use `--workflow_id` / `--run_id` for one execution, or the batch form for all executions matching a visibility query.
+**An activity whose ScheduleToStart timeout passed while its task was delayed has already failed, and raising the read count does not bring it back.** The server does not retry an activity after its ScheduleToStart timeout, whatever the activity's retry policy says. Instead the activity fails, and the workflow receives a timeout failure of type ScheduleToStart. The workflow code decides what happens next, for example by scheduling the activity again. Activities whose timeout had not passed are still waiting on their partition, and SDK workers receive them once the partition is in the read range.

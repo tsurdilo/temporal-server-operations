@@ -105,7 +105,7 @@ Two more tasks carry out namespace retention:
 All five task types are processed like every other history task: the history shard that owns the
 workflow reads the task back from the database, and the history service runs it.
 [How task processing works](./history-task-processing-tuning.md#2-how-task-processing-works)
-in the History Task Processing playbook covers loading, scheduling and running these tasks, and the
+in the [History Task Processing](./history-task-processing-tuning.md) playbook covers loading, scheduling and running these tasks, and the
 settings for each.
 
 [Section 8](#8-task-types-named-in-the-sections-above) lists the five task types with the number each
@@ -127,7 +127,7 @@ Elasticsearch as the visibility store.
 - **The failure:** the visibility store or the archival backend keeps failing, so processing of the
   visibility and archival tasks keeps failing too.
   [How task processing works](./history-task-processing-tuning.md#2-how-task-processing-works)
-  in the History Task Processing playbook explains that processing.
+  in the [History Task Processing](./history-task-processing-tuning.md) playbook explains that processing.
 - **The DLQ:** after enough failed attempts, each failing task is moved to the history task DLQ
   (dead-letter queue), where it waits until an operator acts on it. The DLQ is not a separate
   system: it is the `queue_messages` table in the Temporal cluster's primary persistence store, the
@@ -136,7 +136,8 @@ Elasticsearch as the visibility store.
   the queue that holds visibility tasks, and the **archival DLQ** the queue that holds archival tasks.
   [Section 2](#2-how-visibility-and-archival-tasks-reach-the-dlq) covers when a failing task is moved,
   and [How the history task DLQ works](./detecting-recovering-archival-outage.md#1-how-the-history-task-dlq-works)
-  in the archival outage playbook explains the DLQ itself.
+  in the [Detecting & Recovering from an Archival Backend Outage](./detecting-recovering-archival-outage.md)
+  playbook explains the DLQ itself.
 - **Namespace retention:** the workflow's retention date can arrive while its tasks are still in
   the DLQ. With visibility tasks in the DLQ, the workflow is deleted on that date as usual. With
   archival tasks in the DLQ, it is not deleted until archival succeeds
@@ -274,6 +275,12 @@ With `history.TaskDLQEnabled` on (default **true**), a history task goes to the 
 unexpected errors count. An unreachable archival backend or an Elasticsearch write rejection counts;
 a "resource exhausted" error does not, and a task failing with "resource exhausted" is retried with no
 limit.
+
+**An error that the server cannot recover from skips the 70 attempts.** A task that fails with such
+an error, such as a data loss error, goes to the DLQ the next time the history service runs the
+task. With `history.TaskDLQEnabled` off, the history service drops such a task instead, and logs
+the message `Dropping task due to terminal error` at log level ERROR. Nothing else keeps a record of
+the dropped task.
 
 The attempt count is kept in memory by the history service. If the shard moves to another history
 instance or the instance restarts, the count starts again, so reaching the DLQ can take longer than an
@@ -868,8 +875,9 @@ one.
 with `unknown dlq category 5`
 ([temporalio/temporal#11586](https://github.com/temporalio/temporal/issues/11586); fixed in
 [temporalio/temporal#11587](https://github.com/temporalio/temporal/pull/11587), not yet in a
-release). Until then, use the small Go program in the
-[archival outage playbook](./detecting-recovering-archival-outage.md#redriving-the-archival-dlq),
+release). Until then, use the small Go program in
+[Redriving the archival DLQ](./detecting-recovering-archival-outage.md#redriving-the-archival-dlq)
+in the [Detecting & Recovering from an Archival Backend Outage](./detecting-recovering-archival-outage.md) playbook,
 which asks the server to do the merge directly. `tdbg dlq list` shows the archival DLQ with any
 version.
 

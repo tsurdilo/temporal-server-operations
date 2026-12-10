@@ -2404,7 +2404,7 @@
           },
           "id": 121,
           "title": "Resource Exhausted with Cause",
-          "description": "Requests that FAILED with a resource exhausted error, by SERVICE, operation, cause and scope. The service_name label is what tells you which service refused the call -- an RpsLimit on PollWorkflowTaskQueue means something different coming from frontend (polls sit at priority 4 of 0-5 there, so they are squeezed first) than from matching (where polls and AddWorkflowTask/AddActivityTask share one priority-1 bucket against matching.rps, default 1200 per host). Does not count database calls that were rejected and then retried without the request failing -- those are most of them, and they are on Rejected Database Calls by Operation and Scope. Measured on a test cluster at one moment: this panel showed 90/s while 785 database calls per second were being turned away. A low reading here does not mean little throttling. The scope tag separates a per-pod limit (System) from a per-namespace or per-shard one (Namespace).",
+          "description": "Requests that FAILED with a resource exhausted error, by SERVICE, operation, cause and scope. The service_name label is what tells you which service refused the call -- an RpsLimit on PollWorkflowTaskQueue means something different coming from frontend (polls sit at priority 4 of 0-5 there, so they are squeezed first) than from matching (where polls and AddWorkflowTask/AddActivityTask share one priority-1 bucket against matching.rps, default 1200 per host). Does not count database calls that were rejected and then retried without the request failing -- those are most of them, and they are on Rejected Database Calls by Operation and Scope. Measured on a test cluster at one moment: this panel showed 90/s while 785 database calls per second were being turned away. A low reading here does not mean little throttling. The scope tag separates a per-pod limit (System) from a per-namespace or per-shard one (Namespace). ConcurrentLimit is a limit on how many calls run at the same time, not on a rate. From frontend: on a long poll, too many polls held open per namespace per frontend host (frontend.namespaceCount, 1200); on StartBatchOperation, a batch operation refused because the namespace already runs frontend.MaxConcurrentBatchOperationPerNamespace batch operations (1 by default). From history, on update calls: too many in-flight updates on one workflow (history.maxInFlightUpdates, 10).",
           "type": "timeseries",
           "options": {
             "legend": {
@@ -5986,7 +5986,7 @@
           },
           "id": 135,
           "title": "Approximate Task Backlog",
-          "description": "Approximate backlog count by namespace and task type on the Matching service.",
+          "description": "Approximate backlog count by namespace and task type on the Matching service. Needs metrics.breakdownByTaskQueue and metrics.breakdownByPartition both on for the task queue (default on; the production baseline files turn both off). Where either one is off, a matching pod started after the change reports no backlog, so the panel is empty. A matching pod that was already running when they were turned off keeps showing its last value as a flat line until the pod restarts. After turning them back on, restart the matching pods one at a time: until then, a task queue partition that loaded while they were off reports its backlog under one shared series, and the value is wrong.",
           "type": "timeseries",
           "options": {
             "legend": {
@@ -6904,7 +6904,7 @@
           },
           "id": 2126,
           "title": "Visibility Rate Limit Rejections per Store",
-          "description": "Visibility requests rejected by Temporal's own rate limiters, split by store and cause. Budgets are system.visibilityPersistenceMaxWriteQPS and system.visibilityPersistenceMaxReadQPS (both 9000 default) and each store gets its own budget from the same setting. These rejections do not appear on the Write Error Rate panel. Turning on shadow read mode roughly doubles read load and can push a store into throttling here. Applies to both SQL and Elasticsearch visibility stores.",
+          "description": "Visibility requests rejected for being over a limit, split by store and cause. Cause PersistenceLimit: Temporal's own visibility rate limiters rejected the request. Cause SystemOverloaded (Elasticsearch only, v1.32.0+): Elasticsearch itself rejected a read because it had more requests than it could handle; this is not a sign that a visibility persistence limit is too low. Budgets are system.visibilityPersistenceMaxWriteQPS and system.visibilityPersistenceMaxReadQPS (both 9000 default) and each store gets its own budget from the same setting. These rejections do not appear on the Write Error Rate panel. Turning on shadow read mode roughly doubles read load and can push a store into throttling here. Applies to both SQL and Elasticsearch visibility stores. Empty is normal on a healthy cluster.",
           "type": "timeseries",
           "options": {
             "legend": {
@@ -9345,7 +9345,7 @@
           },
           "id": 2212,
           "title": "Archival Attempts by Status (ok / err / rate_limit_exceeded)",
-          "description": "Rate of all archival attempts broken down by outcome. Confirms whether archival is succeeding at all (ok climbing) versus failing (err climbing), and distinguishes a genuine backend outage (err) from archival rate-limiting (rate_limit_exceeded). Context for Signal 1.",
+          "description": "Archival attempts per second by outcome. ok: archived. err: the archival store failed (Signal 1). rate_limit_exceeded: held back by history.archivalBackendMaxRPS. rate_limit_exceeded with ok at zero means archival has stopped, because history.archivalBackendMaxRPS is below the number of archival types turned on, or 0. A limit that is only too low shows on Archive Time per History Pod instead. See the Archival Backend Outage playbook, section 3: https://github.com/tsurdilo/temporal-metrics/blob/main/playbooks/detecting-recovering-archival-outage.md#3-detection",
           "type": "timeseries",
           "options": {
             "legend": {
@@ -9496,6 +9496,58 @@
               "expr": "sum(rate(visibility_archiver_archive_transient_error[$__rate_interval]))",
               "legendFormat": "visibility transient",
               "refId": "D"
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 2
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green"
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 24,
+            "x": 0,
+            "y": 39
+          },
+          "id": 3301,
+          "title": "Archive Time per History Pod",
+          "description": "How long each successful archive takes on each history pod, at the selected percentile. Includes the wait for history.archivalBackendMaxRPS. Normal is milliseconds. Seconds with no errors on Signal 1 means archival is held back by history.archivalBackendMaxRPS or by a slow archival store. Empty when archival is off or no workflow closed. See the Archival Backend Outage playbook, section 3: https://github.com/tsurdilo/temporal-metrics/blob/main/playbooks/detecting-recovering-archival-outage.md#3-detection",
+          "type": "timeseries",
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "min",
+                "max",
+                "mean",
+                "lastNotNull"
+              ]
+            }
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile($p, sum by (le, instance) (rate(archiver_archive_latency_bucket{status=\"ok\"}[$__rate_interval])))",
+              "legendFormat": "{{instance}}",
+              "refId": "A"
             }
           ]
         }
@@ -10407,6 +10459,263 @@
       ],
       "title": "Namespace Deletion",
       "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 44
+      },
+      "id": 3400,
+      "panels": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "description": "Workflows that schedules started per second, by namespace (schedule_action_success, rate). Includes manual triggers and backfills. Classic schedules are limited to worker.schedulerNamespaceStartWorkflowRPS starts per second per namespace (default 30, shared by all worker service pods). A line that stays flat near that limit while Schedule Start Delay by Namespace climbs means the limit is holding starts back. Schedules on the new CHASM scheduler have no start limit. Shows every namespace; the namespace selector at the top of the dashboard does not apply. Namespace names show with - and . replaced by _. Empty when no schedule started a workflow in the time range.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 45
+          },
+          "id": 3401,
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            }
+          },
+          "targets": [
+            {
+              "expr": "sum by (namespace) (rate(schedule_action_success[$__rate_interval]))",
+              "legendFormat": "{{namespace}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Schedule Starts per Second by Namespace",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "description": "How late scheduled workflows start, at the percentile picked at the top of the dashboard, by namespace (schedule_action_delay). Measures from the time the schedule asked for to the time the workflow started; manual triggers and backfills are not counted. A healthy reading is well under a second. Delays of seconds or more on classic schedules usually mean the start limit (worker.schedulerNamespaceStartWorkflowRPS) is holding starts back; Schedule Starts Delayed by the Start Limit shows that directly. The second line per namespace (schedule_action_e2e_delay, v1.32.0 and later) also counts time spent waiting for the previous run to finish under the schedule's overlap policy, so it can be much higher on schedules whose runs overlap without anything being wrong. Shows every namespace; the namespace selector at the top of the dashboard does not apply. Namespace names show with - and . replaced by _. Empty when no schedule started a workflow in the time range.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 45
+          },
+          "id": 3402,
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            }
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile($p, sum by (namespace, le) (rate(schedule_action_delay_bucket[$__rate_interval])))",
+              "legendFormat": "{{namespace}}",
+              "refId": "A"
+            },
+            {
+              "expr": "histogram_quantile($p, sum by (namespace, le) (rate(schedule_action_e2e_delay_bucket[$__rate_interval])))",
+              "legendFormat": "{{namespace}} incl. overlap wait",
+              "refId": "B"
+            }
+          ],
+          "title": "Schedule Start Delay by Namespace",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "description": "Scheduled starts per second that the schedule start limit (worker.schedulerNamespaceStartWorkflowRPS) held back for longer than worker.schedulerLocalActivitySleepLimit (schedule_rate_limited, rate), by namespace: more than 5 seconds from v1.28.0, more than 1 second before v1.28.0. The metric's own description in the server still says 1 second. Shorter waits are not counted here but still show in Schedule Start Delay by Namespace. A delayed start is not dropped; it starts once the limit allows. Classic schedules only; schedules on the new CHASM scheduler have no start limit and never write this metric. Shows every namespace; the namespace selector at the top of the dashboard does not apply. Namespace names show with - and . replaced by _. Empty on a healthy cluster: the metric appears only after the first delayed start.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 53
+          },
+          "id": 3403,
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            }
+          },
+          "targets": [
+            {
+              "expr": "sum by (namespace) (rate(schedule_rate_limited[$__rate_interval]))",
+              "legendFormat": "{{namespace}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Schedule Starts Delayed by the Start Limit",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "description": "Scheduled starts that did not happen as planned, per second, by namespace. Missed catch-up window (schedule_missed_catchup_window): the schedule was late by more than its catch-up window and skipped the start. This happens after the worker service or the cluster was down, and also when the start limit holds a classic schedule back for longer than its catch-up window. Dropped, buffer full (schedule_buffer_overruns): the schedule had too many starts waiting and dropped the extra ones. Start errors (schedule_action_errors): a start call failed on the server side and will be tried again; errors caused by the schedule's own settings are not counted. All three should stay at zero. Shows every namespace; the namespace selector at the top of the dashboard does not apply. Namespace names show with - and . replaced by _. Empty on a healthy cluster: each metric appears only after the first event, and a counter that appears for the first time can show only a later increase.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 53
+          },
+          "id": 3404,
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            }
+          },
+          "targets": [
+            {
+              "expr": "sum by (namespace) (rate(schedule_missed_catchup_window[$__rate_interval]))",
+              "legendFormat": "{{namespace}} missed catch-up window",
+              "refId": "A"
+            },
+            {
+              "expr": "sum by (namespace) (rate(schedule_buffer_overruns[$__rate_interval]))",
+              "legendFormat": "{{namespace}} dropped, buffer full",
+              "refId": "B"
+            },
+            {
+              "expr": "sum by (namespace) (rate(schedule_action_errors[$__rate_interval]))",
+              "legendFormat": "{{namespace}} start errors",
+              "refId": "C"
+            }
+          ],
+          "title": "Schedule Starts Missed, Dropped or Failed",
+          "type": "timeseries"
+        }
+      ],
+      "title": "Schedules",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 45
+      },
+      "id": 3500,
+      "panels": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "description": "1 when a pod failed to load the dynamic config file at least once in the last 10 minutes, 0 otherwise (dynamic_config_update_failure, highest value over 10 minutes). A broken file, such as one with a duplicate key, sets the metric to 1 for only one poll of the file (dynamicConfigClient.pollInterval) and then back to 0, while the pod keeps using its old values; this panel holds that spike for 10 minutes. A missing or unreadable file stays at 1 until the file is back. Warnings, such as an unregistered key or a value of the wrong type, never show here. A 0 does not prove the current file loaded: check the pod log for \"Updated dynamic config\". The spike can be missed when Prometheus scrapes less often than the pod polls the file. Needs v1.31.0 or later and the file-based dynamic config client; empty before v1.31.0 and with a custom dynamic config client. Shows every pod; the namespace selector does not apply.",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "max": 1,
+              "decimals": 0,
+              "custom": {
+                "lineWidth": 2,
+                "lineInterpolation": "stepAfter"
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 46
+          },
+          "id": 3501,
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            }
+          },
+          "targets": [
+            {
+              "expr": "max by (instance) (max_over_time(dynamic_config_update_failure[10m]))",
+              "legendFormat": "{{instance}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Dynamic Config Load Failures by Pod",
+          "type": "timeseries"
+        }
+      ],
+      "title": "Dynamic Config",
+      "type": "row"
     }
   ],
   "refresh": "30s",
@@ -10499,7 +10808,7 @@
   },
   "timepicker": {},
   "timezone": "utc",
-  "title": "Temporal Server Dashboard v2.38.3",
+  "title": "Temporal Server Dashboard v2.41.0",
   "uid": "temporal-overview-v1",
   "version": 11,
   "weekStart": ""
