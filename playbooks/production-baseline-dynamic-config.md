@@ -119,8 +119,8 @@ Operators of self-hosted Temporal clusters.
 ## Contents
 
 1. [How dynamic config works](#1-how-dynamic-config-works)
-   - [1.1 How dynamic configs are named](#11-how-dynamic-configs-are-named)
-   - [1.2 How the server reads the dynamic config file](#12-how-the-server-reads-the-dynamic-config-file)
+   - [1.1 How the server finds and reads the dynamic config file](#11-how-the-server-finds-and-reads-the-dynamic-config-file)
+   - [1.2 How dynamic configs are named](#12-how-dynamic-configs-are-named)
    - [1.3 Writing a dynamic config in the dynamic config file](#13-writing-a-dynamic-config-in-the-dynamic-config-file)
    - [1.4 Finding which constraints and values a dynamic config accepts](#14-finding-which-constraints-and-values-a-dynamic-config-accepts)
    - [1.5 How the server handles errors in the dynamic config file](#15-how-the-server-handles-errors-in-the-dynamic-config-file)
@@ -172,46 +172,121 @@ loads the dynamic config values and keeps them for every service to use. The dyn
 client that comes with the server is the **file-based dynamic config client**.
 
 The file-based dynamic config client reads dynamic configs from one YAML file, the dynamic config
-file, and every Temporal service reads that same file. A service reads the dynamic config file when
-the service starts, and checks the dynamic config file again for changes while the service runs. Each service uses only
-the dynamic configs that apply to that service, and ignores the others.
-
-The server uses the file-based dynamic config client only if the static config has the
-`dynamicConfigClient` values. The static config files that come with the Temporal server already
-have them.
-
-If your static config does not have the `dynamicConfigClient` values, the server reads no dynamic
-config file. Every dynamic config then keeps its default value from the Temporal server source code.
-The server still starts, and only logs the message
-`Dynamic config client is not configured. Using default values.` at log level INFO.
+file, and every Temporal service reads that same file. Each service uses only the dynamic configs
+that apply to that service, and ignores the others.
 
 A custom dynamic config client can read dynamic configs from somewhere else, such as etcd or a
 Kubernetes ConfigMap ([section 8](#8-using-a-custom-dynamic-config-client)).
 
-> <a id="rec-dynamic-config-client-values"></a>**Recommendation:** make sure the static config has
-> the `dynamicConfigClient` values, for example:
->
-> ```yaml
-> dynamicConfigClient:
->   filepath: "/etc/temporal/config/dynamicconfig/baseline-v1.32.yaml"
->   pollInterval: "10s"
-> ```
->
-> Nothing in the baseline takes effect until the static config has the `dynamicConfigClient`
-> values. [Section 1.2](#12-how-the-server-reads-the-dynamic-config-file)
-> explains what `dynamicConfigClient.filepath` and `dynamicConfigClient.pollInterval` set, and why
-> the example uses `10s`.
-
 This section describes the file-based dynamic config client, in six parts:
 
-- [1.1 How dynamic configs are named](#11-how-dynamic-configs-are-named)
-- [1.2 How the server reads the dynamic config file](#12-how-the-server-reads-the-dynamic-config-file)
+- [1.1 How the server finds and reads the dynamic config file](#11-how-the-server-finds-and-reads-the-dynamic-config-file)
+- [1.2 How dynamic configs are named](#12-how-dynamic-configs-are-named)
 - [1.3 Writing a dynamic config in the dynamic config file](#13-writing-a-dynamic-config-in-the-dynamic-config-file)
 - [1.4 Finding which constraints and values a dynamic config accepts](#14-finding-which-constraints-and-values-a-dynamic-config-accepts)
 - [1.5 How the server handles errors in the dynamic config file](#15-how-the-server-handles-errors-in-the-dynamic-config-file)
 - [1.6 Checking for errors before the server loads the dynamic config file](#16-checking-for-errors-before-the-server-loads-the-dynamic-config-file)
 
-### 1.1 How dynamic configs are named
+### 1.1 How the server finds and reads the dynamic config file
+
+The server finds the dynamic config file through its **static config**, the config file that the
+server reads once, when the server starts. The static config value `dynamicConfigClient.filepath`
+holds the path to the dynamic config file. The file-based dynamic config client reads only the
+dynamic config file at that path, and ignores every other dynamic config file.
+
+**The Temporal server image comes with its own static config**, so you do not write a static config
+to run the image:
+
+- Images before v1.30.0 create the static config file `/etc/temporal/config/docker.yaml` each time
+  the container starts.
+- Images from v1.30.0 have no static config file. The static config is built into the
+  `temporal-server` binary, and the server fills it in from environment variables when the server
+  starts.
+
+In every Temporal server image, the static config sets `dynamicConfigClient.filepath` to the value
+of the environment variable `DYNAMIC_CONFIG_FILE_PATH`. When `DYNAMIC_CONFIG_FILE_PATH` is not set,
+the path is `/etc/temporal/config/dynamicconfig/docker.yaml`.
+
+**Making the server use a baseline file.** With the Temporal server image, use one of two ways:
+
+- **Put the baseline file at `/etc/temporal/config/dynamicconfig/docker.yaml`**, for example by
+  mounting the baseline file there.
+- **Put the baseline file at any path, and set `DYNAMIC_CONFIG_FILE_PATH` to that path.**
+
+A baseline file put in `/etc/temporal/config/dynamicconfig/` under its own name, such as
+`baseline-v1.32.yaml`, changes nothing when `DYNAMIC_CONFIG_FILE_PATH` is not set, because the path
+still ends in `docker.yaml`.
+
+With a static config that you write yourself, set `dynamicConfigClient.filepath` to the path of the
+baseline file. Only the static config of the Temporal server image reads `DYNAMIC_CONFIG_FILE_PATH`.
+
+**Which dynamic config values the server uses in each setup.** Whether the server starts, and
+which dynamic config values the server uses, depends on the static config and on what is at the
+path in `dynamicConfigClient.filepath`:
+
+| Setup | Does the server start? | Dynamic config values the server uses |
+|---|---|---|
+| The baseline file is at the path in `dynamicConfigClient.filepath` | Yes | The values in the baseline file |
+| No dynamic config file is at the path, such as with an image from v1.30.0 and nothing put at the path | No, on every server release | None |
+| Another dynamic config file is at the path, such as the empty dynamic config file that images before v1.30.0 have at `/etc/temporal/config/dynamicconfig/docker.yaml` | Yes | The values in the dynamic config file at the path. Every dynamic config that the dynamic config file at the path does not set keeps its default value, and nothing from the baseline file applies |
+| The static config has no `dynamicConfigClient` values | Yes. The server logs one message at log level INFO, which is `Dynamic config client is not configured. Using noop client.` on v1.26.x to v1.30.x, and `Dynamic config client is not configured. Using default values.` from v1.31.0 | The default value of every dynamic config, from the Temporal server source code |
+
+[Section 6.3](#63-confirming-that-the-cluster-uses-the-new-dynamic-config-values) covers how to
+confirm in the server log that every pod uses the values of the baseline file.
+
+> <a id="rec-dynamic-config-client-values"></a>**Recommendation:** make sure every pod reads the
+> baseline file for the server release of the cluster:
+>
+> - **With the Temporal server image, set `DYNAMIC_CONFIG_FILE_PATH`** to the path of the baseline
+>   file, for example `/etc/temporal/config/dynamicconfig/baseline-v1.32.yaml`. The name of the
+>   baseline file then shows, in the environment variables of each pod, which server release the
+>   baseline file is for.
+> - **With a static config that you write yourself, set the `dynamicConfigClient` values** to the
+>   path of the baseline file, for example:
+>
+>   ```yaml
+>   dynamicConfigClient:
+>     filepath: "/etc/temporal/config/dynamicconfig/baseline-v1.32.yaml"
+>     pollInterval: "10s"
+>   ```
+>
+> - **Give every pod of every service the same dynamic config file.** Each pod reads the dynamic
+>   config file from its own disk, at the path in the static config value
+>   `dynamicConfigClient.filepath`. Put the same dynamic config file at that path in every pod, for
+>   example by mounting one shared dynamic config file into every pod, and make sure every change to
+>   the dynamic config file reaches every pod. A custom dynamic config client can read from one
+>   shared place instead ([section 8](#8-using-a-custom-dynamic-config-client)).
+>
+> The [recommendation for `dynamicConfigClient.pollInterval`](#rec-dynamic-config-client) explains
+> why the example uses `10s`.
+
+**When each pod reads the dynamic config file.** The static config value
+`dynamicConfigClient.pollInterval` sets how often each pod checks the dynamic config file for
+changes. `dynamicConfigClient.pollInterval` must be at least `5s`, or the pod does not start.
+
+A pod reads the dynamic config file at two times:
+
+- **When the pod starts.** If the dynamic config file has an error that makes the server ignore the
+  whole dynamic config file, the pod does not start
+  ([section 1.5](#15-how-the-server-handles-errors-in-the-dynamic-config-file)).
+- **While the pod runs.** Every `dynamicConfigClient.pollInterval`, the pod checks whether the
+  dynamic config file has changed. If the dynamic config file has changed, the pod reads the dynamic
+  config file again.
+
+A change to the dynamic config file therefore reaches every running pod within one
+`dynamicConfigClient.pollInterval`.
+
+Dynamic configs that set a rate limit, such as `frontend.rps` or `history.persistenceMaxQPS`, can
+take up to one more minute to use a new value. No dynamic config shortens that minute.
+
+> <a id="rec-dynamic-config-client"></a>**Recommendation:** set `dynamicConfigClient.pollInterval`
+> to `10s`. Checking for changes is cheap, because the pod reads the whole dynamic config file only
+> when the dynamic config file has changed. A long `dynamicConfigClient.pollInterval` only delays
+> every change, including changes made to fix a problem while the problem is happening. The static
+> config of the Temporal server image always uses `60s`, so `10s` needs a static config that you
+> write yourself.
+
+### 1.2 How dynamic configs are named
 
 Every dynamic config name starts with a prefix followed by a dot. In `history.persistenceMaxQPS`, for
 example, the prefix is `history`. The prefix shows which part of the server the dynamic config
@@ -231,48 +306,6 @@ The prefix names an area of the server, not always the service that reads the dy
 example, the history service reads the `worker.ESProcessor…` dynamic configs, which set how
 workflow records are written to Elasticsearch. Server releases before v1.8.0 had the worker service
 write those records, and the names kept the `worker` prefix.
-
-### 1.2 How the server reads the dynamic config file
-
-The [static config example in section 1](#rec-dynamic-config-client-values) has two
-`dynamicConfigClient` values. Each pod of a Temporal service uses them to find the dynamic config
-file and to decide how often to check the dynamic config file for changes:
-
-| Static config value | What the value sets |
-|---|---|
-| `dynamicConfigClient.filepath` | The path to the dynamic config file. |
-| `dynamicConfigClient.pollInterval` | How often the pod checks the dynamic config file for changes. Must be at least `5s`, or the pod does not start. |
-
-A pod reads the dynamic config file at two times:
-
-- **When the pod starts.** If the dynamic config file has an error that makes the server ignore the
-  whole dynamic config file, the pod does not start
-  ([section 1.5](#15-how-the-server-handles-errors-in-the-dynamic-config-file)).
-- **While the pod runs.** Every `dynamicConfigClient.pollInterval`, the pod checks whether the
-  dynamic config file has changed. If the dynamic config file has changed, the pod reads the dynamic
-  config file again.
-
-A change to the dynamic config file therefore reaches every running pod within one
-`dynamicConfigClient.pollInterval`.
-
-Dynamic configs that set a rate limit, such as `frontend.rps` or `history.persistenceMaxQPS`, can
-take up to one more minute to use a new value. No dynamic config shortens that minute.
-
-> <a id="rec-dynamic-config-client"></a>**Recommendation:**
->
-> - **With the file-based dynamic config client, give every pod of every service the same dynamic
->   config file.** Each pod reads the dynamic config file from its own disk, at the path in the
->   static config value `dynamicConfigClient.filepath`. Put the same dynamic config file at that
->   path in every pod, for example by mounting one shared dynamic config file into every pod, and
->   make sure every change to the dynamic config file reaches every pod. A custom dynamic config
->   client can read from one shared place instead
->   ([section 8](#8-using-a-custom-dynamic-config-client)).
-> - **Set `dynamicConfigClient.pollInterval` to `10s`.** Checking for changes is cheap, because the
->   pod reads the whole dynamic config file only when the dynamic config file has changed. A long
->   `dynamicConfigClient.pollInterval` only delays every change, including changes made to fix a
->   problem while the problem is happening. A server started
->   from environment variables only, without a static config file (possible from v1.30.0), always
->   uses `60s`.
 
 ### 1.3 Writing a dynamic config in the dynamic config file
 
@@ -439,7 +472,7 @@ baseline file already sets, the comment says to replace the entry, never to add 
 >
 > **The metric behind the panel, `dynamic_config_update_failure`, shows a broken dynamic config file
 > only briefly.** Each pod reads the dynamic config file every `dynamicConfigClient.pollInterval`
-> (static config):
+> ([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)):
 >
 > - **A broken dynamic config file** sets the metric to `1` until the pod reads the dynamic config
 >   file again, and then back to `0`.
@@ -718,7 +751,7 @@ on the number of pods, the persistence store and the workload of your cluster.
 **The limits in this section take effect without a restart of a Temporal service.** Each dynamic
 config in the baseline files that sets a limit applies while the pods run. A pod uses the new value of
 a limit at most one minute after the pod reads the changed dynamic config file
-([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)). During a load test, you can
+([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)). During a load test, you can
 change a limit and see the effect on the cluster within about a minute.
 
 The batch operation limits are the exception. A batch operation that is already running can keep the
@@ -1730,7 +1763,7 @@ worker.perNamespaceWorkerOptions:
 **When a changed schedule dynamic config applies.** None of the schedule dynamic configs needs a
 restart of a Temporal service. From v1.26.2, each worker pod uses a changed schedule dynamic config
 as soon as the pod reads the changed dynamic config file
-([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)). On v1.26.0 and v1.26.1, a worker
+([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)). On v1.26.0 and v1.26.1, a worker
 pod uses a changed `worker.schedulerNamespaceStartWorkflowRPS` up to one minute later, and a changed
 `worker.perNamespaceWorkerCount` or `worker.perNamespaceWorkerOptions` up to 10 minutes later.
 
@@ -1806,7 +1839,7 @@ deployments starts in v1.27.0:
 **When a changed worker versioning dynamic config applies.** None of the worker versioning dynamic
 configs needs a restart of a Temporal service. Each pod uses a changed worker versioning dynamic
 config as soon as the pod reads the changed dynamic config file
-([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)).
+([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)).
 
 **Worker versioning dynamic configs are now covered.**
 [Section 3.13](#313-workflow-size-and-count-limits) covers the limits that cap one workflow, such as
@@ -1865,7 +1898,7 @@ dynamic configs are:
 and of a warning and continue-as-new dynamic config, is the same on every release from v1.26 to v1.32 that has the dynamic config. Like most limits in [sections 3.3](#33-request-rate-limits) to
 [3.12](#312-worker-versioning), a changed value applies
 without a restart of a Temporal service, at most one minute after the pods read the changed dynamic
-config file ([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)).
+config file ([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)).
 
 > <a id="rec-keep-workflow-limit-defaults"></a>**Recommendation:** keep the default of every workflow
 > size and count limit on a production cluster, above all the payload, event history size and event
@@ -2009,7 +2042,7 @@ needed:
 - The server checks every other server feature dynamic config each time the feature is used, for
   example each time a client sends a workflow update. A new value of any other server feature
   dynamic config applies from the next use of the feature, once the pod has read the changed dynamic
-  config file ([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)).
+  config file ([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)).
 
 **Features never to turn off.** Never set `worker.enableNamespaceBatcher` or
 `history.enableParentClosePolicy` to `false`. With `false`, batch operations are accepted but never
@@ -2224,7 +2257,7 @@ is the last part of this subsection.
 
 None of the dynamic configs in this subsection needs a restart of a Temporal service. A pod uses the
 value that the pod has read from the dynamic config file
-([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)) at the moment the pod stops or
+([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)) at the moment the pod stops or
 starts.
 
 **Cluster scaling and restarts are now covered.** [Section 4.3](#43-cluster-background-work) covers
@@ -2307,7 +2340,7 @@ is needed, except for `system.clusterMetadataRefreshInterval`. A pod reads
 `system.clusterMetadataRefreshInterval` only when the pod starts, so a new value applies only after
 a restart of every pod. Every other dynamic config in this subsection applies from the next time the
 background work runs, once the pod has read the changed dynamic config file
-([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)).
+([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)).
 
 **Cluster background work is now covered.** [Section 4.4](#44-metric-labels) covers the metric labels
 that the baseline files turn off, and what the dashboards show without them.
@@ -2420,7 +2453,7 @@ show:
 
 The history service uses a new value of `metrics.breakdownByTaskQueue` without any restart, as
 soon as each history pod reads the changed dynamic config file
-([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)). A running cluster that starts
+([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)). A running cluster that starts
 using a baseline file also needs the rolling restart of the matching service, because the baseline
 files turn all three metric labels off.
 
@@ -2462,7 +2495,7 @@ needs about 6 partitions.
 >
 > - To raise the number of partitions, raise the read count first. Wait at least one
 >   `dynamicConfigClient.pollInterval`
->   ([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)), then raise the write count.
+>   ([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)), then raise the write count.
 > - To lower the number of partitions, lower the write count first. Wait until the removed
 >   partitions are empty, then lower the read count.
 >
@@ -3080,7 +3113,7 @@ of the following, unless your code does it:
 
 **How fast a changed dynamic config value reaches the server.** The file-based dynamic config
 client passes each changed value to the server in the same load that reads the changed dynamic
-config file ([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)). A custom dynamic config client that does not implement `Subscribe` makes
+config file ([section 1.1](#11-how-the-server-finds-and-reads-the-dynamic-config-file)). A custom dynamic config client that does not implement `Subscribe` makes
 the server check the custom dynamic config client for changes every
 `dynamicconfig.subscriptionPollInterval`, `1m` by default. Until the next check, dynamic configs that
 the server watches for changes, such as `matching.useNewMatcher` and `matching.enableFairness`, keep
