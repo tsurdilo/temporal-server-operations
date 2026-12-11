@@ -55,3 +55,6 @@ history.ReplicationExecutableTaskErrorRetryMaxAttempts:
 # A setting that no rule covers
 history.rps:
   - value: 1
+# allowed-values, string: one of the allowed values
+system.secondaryVisibilityWritingMode:
+  - value: "dual"

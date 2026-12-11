@@ -18,6 +18,7 @@ type Rule struct {
 	Kind      string         `yaml:"kind"`
 	Type      string         `yaml:"type"`
 	Forbidden any            `yaml:"forbidden"`
+	Allowed   []any          `yaml:"allowed"`
 	UnlessSet string         `yaml:"unless_set"`
 	Other     string         `yaml:"other"`
 	Defaults  map[string]any `yaml:"defaults"`
@@ -47,6 +48,7 @@ var kinds = map[string]bool{
 	"equal-to-other":       true,
 	"below":                true,
 	"above":                true,
+	"allowed-values":       true,
 }
 
 var types = map[string]bool{"bool": true, "int": true, "float": true, "duration": true, "string": true, "map": true}
@@ -87,6 +89,15 @@ func LoadRules(data []byte) (*RuleSet, error) {
 			}
 			if _, ok := convert(r.Type, r.Forbidden); !ok {
 				return nil, fmt.Errorf("%s: forbidden %v is not a %s", where, r.Forbidden, r.Type)
+			}
+		case "allowed-values":
+			if len(r.Allowed) == 0 {
+				return nil, fmt.Errorf("%s: allowed is required", where)
+			}
+			for _, a := range r.Allowed {
+				if _, ok := convert(r.Type, a); !ok {
+					return nil, fmt.Errorf("%s: allowed %v is not a %s", where, a, r.Type)
+				}
 			}
 		case "changed-from-default":
 			for _, k := range r.Keys {

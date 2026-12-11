@@ -10,7 +10,8 @@
 #     v1.26.x release, except where a comment says otherwise.
 #   - Why each value is set and how to size it for your cluster:
 #     playbooks/production-baseline-dynamic-config.md. Each section below links its part.
-#   - Tier 1 numbers are EXAMPLES, worked for this example cluster:
+#   - Request rate, persistence and history task processing limits in part 1, and the
+#     adaptive backoff thresholds, are EXAMPLES, worked for this example cluster:
 #         3 frontend pods, 3 history pods, 3 matching pods, 2 worker pods
 #     Per-pod values are the server defaults, except where a comment says otherwise.
 #     Service-wide values are the per-pod value times the number of pods of the service.
@@ -19,19 +20,19 @@
 #   - Every entry is a list of {value, constraints}. A bare value does not parse. A key
 #     listed twice is an error and the server ignores the whole file.
 #
-# Tiers
-#   1. Must have for prod  — request rate, persistence, task processing, visibility, archival
-#                            batch operations, workflow ID reuse throttling and schedules
-#   2. Always set          — same values on every cluster, no sizing
-#   3. Feature blocks      — commented out; turn on the ones that match your setup
-#   4. Emergency settings  — commented out; use only while fixing a problem
+# Parts, the same four parts as in the playbook
+#   1. Dynamic configs that set limits
+#   2. Dynamic configs for server features, cluster scaling and restarts, cluster background
+#      work and metric labels — the same values on every cluster, used as they are
+#   3. Dynamic configs for one setup — commented out until your cluster has the setup
+#   4. Dynamic configs for troubleshooting — commented out; use only while fixing a problem
 # Dynamic configs never to change:
 #   playbooks/production-baseline-dynamic-config.md#5-dynamic-configs-never-to-change
 # =====================================================================================
 
 
 # =====================================================================================
-# TIER 1 — MUST HAVE FOR PROD
+# PART 1 — DYNAMIC CONFIGS THAT SET LIMITS
 # Several service-wide limits default to 0, which means off: they are set here on purpose.
 # playbooks/production-baseline-dynamic-config.md#3-dynamic-configs-that-set-limits
 # =====================================================================================
@@ -105,7 +106,8 @@ matching.rps:
 # -------------------------------------------------------------------------------------
 
 # Persistence operations per second for the whole history service. Default 0 (off).
-# Restart: no. Example: 9000 per pod x 3 history pods.
+# Restart: no. Example: what the persistence store takes before it slows down, found
+# in a load test.
 history.persistenceGlobalMaxQPS:
   - value: 27000
 
@@ -332,7 +334,9 @@ history.maxInFlightUpdates:
 
 
 # =====================================================================================
-# TIER 2 — ALWAYS SET
+# PART 2 — DYNAMIC CONFIGS FOR SERVER FEATURES, CLUSTER SCALING AND RESTARTS,
+#          CLUSTER BACKGROUND WORK AND METRIC LABELS
+# The same values on every cluster, used as they are.
 # =====================================================================================
 
 # -------------------------------------------------------------------------------------
@@ -491,7 +495,7 @@ metrics.breakdownByBuildID:
 
 
 # =====================================================================================
-# TIER 3 — FEATURE BLOCKS (commented out)
+# PART 3 — DYNAMIC CONFIGS FOR ONE SETUP (commented out)
 # Uncomment the blocks that match your setup.
 # =====================================================================================
 
@@ -555,7 +559,7 @@ metrics.breakdownByBuildID:
 
 
 # =====================================================================================
-# TIER 4 — EMERGENCY SETTINGS (commented out)
+# PART 4 — DYNAMIC CONFIGS FOR TROUBLESHOOTING (commented out)
 # Use only while fixing the problem named, then put the default back.
 # playbooks/production-baseline-dynamic-config.md#49-troubleshooting
 # =====================================================================================

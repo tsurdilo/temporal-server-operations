@@ -213,6 +213,27 @@ func Check(contents []byte, rel Release, rs *RuleSet) ([]Finding, error) {
 					}
 					add(key, cv.Constraints, v.text, "", false)
 				}
+			case "allowed-values":
+				var allowed []value
+				var texts []string
+				for _, a := range r.Allowed {
+					av, _ := convert(r.Type, a)
+					allowed = append(allowed, av)
+					texts = append(texts, av.text)
+				}
+				for _, cv := range cvs {
+					v, ok := convert(r.Type, cv.Value)
+					if !ok {
+						continue
+					}
+					known := false
+					for _, av := range allowed {
+						known = known || v.equal(av)
+					}
+					if !known {
+						add(key, cv.Constraints, v.text, "allowed: "+strings.Join(texts, ", "), false)
+					}
+				}
 			case "changed-from-default":
 				def, _ := convert(r.Type, r.Defaults[key])
 				for _, cv := range cvs {

@@ -122,7 +122,14 @@ func badAndGood(t *testing.T, r Rule, key string) (any, any) {
 			return (dur(r.Below) - time.Second).String(), r.Below
 		}
 	case "above":
-		return map[string]any{r.Field: 1}, map[string]any{r.Field: 0}
+		if r.Type == "map" {
+			return map[string]any{r.Field: 1}, map[string]any{r.Field: 0}
+		}
+		if r.Type == "duration" {
+			return (dur(r.Above) + time.Second).String(), dur(r.Above).String()
+		}
+	case "allowed-values":
+		return "not-a-mode", r.Allowed[len(r.Allowed)-1]
 	}
 	t.Fatalf("no test values for %s %s", r.Kind, r.Type)
 	return nil, nil
@@ -459,6 +466,9 @@ func TestTestdataFiles(t *testing.T) {
 			"FINDING history.persistenceNamespaceMaxQPS [no constraints]",
 			"WARNING history.standbyTaskMissingEventsDiscardDelay [no constraints]",
 			"WARNING history.enableBestEffortDeleteTasksOnWorkflowUpdate [no constraints]",
+			"WARNING history.maxInFlightUpdates [namespace=payments]",
+			"FINDING system.secondaryVisibilityWritingMode [no constraints]",
+			"WARNING history.alignMembershipChange [no constraints]",
 		}},
 		{"safe-all.yaml", "1.32", exitClean, nil},
 		{"mixed.yaml", "1.32", exitFindings, append([]string{

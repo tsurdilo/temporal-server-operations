@@ -5,11 +5,13 @@
 #
 # Fields:
 #   keys       dynamic config names, as the server registers them (matched case-insensitively)
-#   kind       forbidden-value | changed-from-default | equal-to-other | below | above
+#   kind       forbidden-value | changed-from-default | equal-to-other | below | above | allowed-values
 #   type       bool | int | float | duration | string | map  (values are converted the way the server does)
 #   field      for a structured (map) value: the field the rule reads, matched case-insensitively
 #              like the server does (mapstructure, strings.EqualFold)
 #   forbidden  the value that is never set (forbidden-value)
+#   allowed    allowed-values: the only values the server accepts; any other value is a finding.
+#              Compared exactly, like the server does (no trimming, case-sensitive)
 #   unless_set no finding while this other key is set above its zero value (same constraint or global)
 #   other      equal-to-other: the shared limit the key is compared with
 #   below      below: fires when the value is under this number
@@ -36,6 +38,30 @@ supported:
   to: "1.32"
 
 rules:
+  # Checked in source at v1.26.0 and v1.32.3: global string setting, default "off". The visibility
+  # manager selector (common/persistence/visibility/manager_selector.go) switches on exactly "off",
+  # "on" and "dual"; any other value makes every visibility write return an internal error.
+  - keys: [system.secondaryVisibilityWritingMode]
+    kind: allowed-values
+    type: string
+    allowed: ["off", "on", "dual"]
+    releases: "1.26-"
+    problem: Every visibility write fails
+    why: production-baseline-dynamic-config.md#rec-visibility-write-mode
+
+  # Checked in source at v1.26.2 (absent), v1.27.0 and v1.32.3: global duration setting, default 0s.
+  # The failing workflows were measured on the test bed (v1.32.2, 5 of 5 history restarts), not read
+  # in source. Whether a service-wide history persistence limit is set can be in another entry, so
+  # every hit is a warning.
+  - keys: [history.alignMembershipChange]
+    kind: above
+    type: duration
+    above: 0
+    only_if: history.persistenceGlobalMaxQPS or history.persistenceGlobalNamespaceMaxQPS is set
+    releases: "1.27-"
+    problem: Each time a history pod restarts, the workflows on its shards fail for about a minute
+    why: production-baseline-dynamic-config.md#rec-history-align-off
+
   # Checked in source at v1.26.0, v1.29.0, v1.32.3: namespace bool setting, default true.
   - keys: [worker.enableNamespaceBatcher]
     kind: forbidden-value
@@ -333,7 +359,6 @@ rules:
       - limit.numPendingSignals.error
       - limit.numPendingCancelRequests.error
       - history.maximumSignalsPerExecution
-      - history.maxInFlightUpdates
       - history.maxTotalUpdates
     kind: changed-from-default
     type: int
@@ -348,11 +373,24 @@ rules:
       limit.numPendingSignals.error: 2000
       limit.numPendingCancelRequests.error: 2000
       history.maximumSignalsPerExecution: 10000
-      history.maxInFlightUpdates: 10
       history.maxTotalUpdates: 2000
     releases: "1.26-"
     problem: A higher limit only lets a workflow grow further. The workflow code needs a fix instead
     why: production-baseline-dynamic-config.md#rec-keep-workflow-limit-defaults
+
+  # Kept apart from the rule above: section 3.13 recommends a short raise for one namespace while its
+  # workers are fixed, so every change is a warning. Checked in source at v1.26.0 and v1.32.3:
+  # namespace int setting, default 10. The 30 ceiling is reviewer guidance from production (2026-12-11),
+  # not from source.
+  - keys: [history.maxInFlightUpdates]
+    kind: changed-from-default
+    type: int
+    defaults:
+      history.maxInFlightUpdates: 10
+    only_if: the new value is for every namespace, is above 30, or stays after the workers of the namespace are fixed without a use case that needs it
+    releases: "1.26-"
+    problem: More updates of one workflow wait for slow workers. The workers need a fix instead
+    why: production-baseline-dynamic-config.md#rec-max-in-flight-updates
 
   # Not in v1.26.0; first in v1.27.0 (also in v1.28.0 and later). Namespace int setting.
   - keys: [history.maxInFlightUpdatePayloads]

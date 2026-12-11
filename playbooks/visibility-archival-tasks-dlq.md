@@ -136,7 +136,7 @@ Elasticsearch as the visibility store.
   the queue that holds visibility tasks, and the **archival DLQ** the queue that holds archival tasks.
   [Section 2](#2-how-visibility-and-archival-tasks-reach-the-dlq) covers when a failing task is moved,
   and [How the history task DLQ works](./detecting-recovering-archival-outage.md#1-how-the-history-task-dlq-works)
-  in the [Detecting & Recovering from an Archival Backend Outage](./detecting-recovering-archival-outage.md)
+  in the [Archival Backend Outage — Detection & Recovery](./detecting-recovering-archival-outage.md)
   playbook explains the DLQ itself.
 - **Namespace retention:** the workflow's retention date can arrive while its tasks are still in
   the DLQ. With visibility tasks in the DLQ, the workflow is deleted on that date as usual. With
@@ -881,7 +881,7 @@ with `unknown dlq category 5`
 [temporalio/temporal#11587](https://github.com/temporalio/temporal/pull/11587), not yet in a
 release). Until then, use the small Go program in
 [Redriving the archival DLQ](./detecting-recovering-archival-outage.md#redriving-the-archival-dlq)
-in the [Detecting & Recovering from an Archival Backend Outage](./detecting-recovering-archival-outage.md) playbook,
+in the [Archival Backend Outage — Detection & Recovery](./detecting-recovering-archival-outage.md) playbook,
 which asks the server to do the merge directly. `tdbg dlq list` shows the archival DLQ with any
 version.
 

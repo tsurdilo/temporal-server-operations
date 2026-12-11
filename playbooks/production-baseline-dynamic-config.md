@@ -7,14 +7,9 @@ as its workload grows and to fix problems while they are happening.
 
 Unlike the server's static config, which is read once when the server starts, dynamic configs
 can be changed while the cluster is running, and each change is applied without restarting the
-server.
-
-A small number of dynamic configs are the exception. A service reads each of the exceptions only
-when the service starts, so a change to one of the exceptions takes effect only after the
-service that reads it restarts. For some, only one service restarts, for example the history
-service. For others, every Temporal service restarts, which can still be done one pod at a time.
-This playbook marks each dynamic config that needs a restart of a service, and which services to
-restart.
+server. A few dynamic configs are the exception, and take effect only after the service that reads
+them restarts. [Section 6.2](#62-applying-the-baseline-file-to-a-cluster) lists the exceptions
+among the dynamic configs that this playbook recommends.
 
 ## Introduction
 
@@ -34,61 +29,52 @@ repeating it.
 
 Every dynamic config has a default value, which the server uses whenever the dynamic config file
 does not set that dynamic config. A Temporal server has several hundred dynamic configs (684 in
-v1.32.2), and the baseline does not cover all of them. This playbook covers three kinds of dynamic
-configs:
+v1.32.2). This playbook covers four kinds of dynamic configs:
 
-- **Dynamic configs whose default values are typically not a good fit for a production Temporal
-  cluster.** The baseline gives each of them a value that fits a production cluster.
-- **Dynamic configs whose default values have changed from one server version to another.** Each
-  baseline file sets each of them explicitly, to the default value of the server release the baseline
-  file is for, so that upgrading the server does not change how the cluster behaves.
-- **Dynamic configs that should never be changed.** This playbook lists them.
+- **Dynamic configs whose default values do not fit a production cluster.** The baseline sets values
+  that fit ([section 3](#3-dynamic-configs-that-set-limits) and
+  [section 4](#4-other-dynamic-configs-that-the-baseline-covers-for-a-production-cluster)).
+- **Dynamic configs whose default values change between server releases.** Each baseline file sets
+  the default value of its own release, except for eager activities, so that a server upgrade does
+  not change how the cluster behaves ([section 2.1](#21-why-each-minor-release-has-its-own-baseline-dynamic-config-yaml-file)).
+- **Dynamic configs written out at their default values.** Each baseline file also writes out the
+  default value of some dynamic configs, such as the on/off dynamic config of each API and server
+  feature. You can then see in the baseline file which APIs and server features are on
+  ([section 4.1](#41-server-features)).
+- **Dynamic configs never to change**
+  ([section 5](#5-dynamic-configs-never-to-change)).
 
-For a dynamic config this playbook does not mention, the reference is the Temporal server source
-code, which defines every dynamic config with its default value and a short description. Read the
-source of the release your cluster runs, because defaults change between releases.
+The baseline files set no other dynamic configs, so every other dynamic config keeps its default
+value. For any other dynamic config, the reference is the Temporal server source code of the release
+your cluster runs, which defines every dynamic config with its default value and a short
+description.
 
 ### Why the default values of dynamic configs are not enough
 
 A Temporal server can run without a dynamic config file. Every dynamic config then keeps its
 default value, which is set in the Temporal server source code. Some default values do not fit a
-production cluster, and some change from one server release to the next. Three examples:
+production cluster:
 
-- **Most per-namespace limits let one namespace use the whole limit by default.** One busy namespace
-  can then leave nothing for the other namespaces on the cluster.
-- **Behaviour can change with a server upgrade.** Eager activities, for example, are off by default
-  before v1.32.0 and on by default from v1.32.0.
-- **Some dynamic configs that matter for production clusters are not applied by default.** The
-  service-wide persistence limits, for example, default to `0`, which means off. The limit on how many
-  history tasks the history service processes per second is also off by default. A **history task**
-  is work the history service saves and runs later, such as firing a workflow timer. **Adaptive
-  backoff**, which slows down the history service's persistence operations when the persistence
-  store gets slow or its operations time out, is off by default as well.
+- **Most limits for each namespace give one namespace the whole limit.** One busy namespace can use
+  up a limit and leave nothing for the other namespaces.
+- **Limits shared by all pods of a service are off.** The total that a service accepts grows with
+  every pod you add.
+- **Adaptive backoff, the history task processing limits and workflow ID reuse throttling are
+  off.**
 
-Each baseline file sets the following dynamic configs to values that fit a production cluster:
-
-- **Per-namespace limits** are set to 75% of the service-wide limits, so that one busy namespace
-  leaves room for the others.
-- **Dynamic configs whose default values change between server releases** are set to the default
-  value of the release each baseline file is for.
-- **Service-wide persistence limits** are set, with example numbers you replace with numbers for
-  your cluster.
-- **Adaptive backoff** is on, with example thresholds. Set the thresholds from the latency and
-  timeouts your persistence store shows when it is struggling
-  ([History Persistence QPS Limits playbook, section 7.3](./history-persistence-qps-limits.md#73-adaptive-backoff)).
-- **The limit on history task processing** is on in shadow mode. In shadow mode the limit only
-  counts the history tasks it would hold back, and holds back none of them. Size the limit for your
-  cluster, then turn shadow mode off
-  ([History Task Processing playbook, section 5](./history-task-processing-tuning.md#5-sizing-the-limits-and-turning-them-on)).
-
-[Section 3](#3-dynamic-configs-that-set-limits) covers every limit that the baseline files set, and
-why a production cluster sets limits per pod, service-wide and per namespace.
+[Section 3](#3-dynamic-configs-that-set-limits) covers the limits in this list and the values that
+the baseline files give them.
+[Section 4](#4-other-dynamic-configs-that-the-baseline-covers-for-a-production-cluster) covers the
+other dynamic configs that the baseline files set.
+[The baseline files and what each file contains](#the-baseline-files-and-what-each-file-contains)
+lists which baseline file to use for each server release, and what each baseline file contains.
 
 ### The baseline files and what each file contains
 
-Use the baseline file for the minor release your cluster runs, such as `baseline-v1.31.yaml` for
-v1.31.4. The [baseline dynamic config README](../dynamic-config/README.md) lists the same baseline
-files:
+Each minor server release has its own baseline file.
+[Section 2](#2-choosing-the-baseline-dynamic-config-yaml-file-for-your-server-release) explains
+which baseline file to use for your server release. The
+[baseline dynamic config README](../dynamic-config/README.md) lists the same baseline files:
 
 | Server release | Baseline file |
 |---|---|
@@ -102,15 +88,17 @@ files:
 
 Each baseline file has four parts, always in the same order:
 
-1. **Dynamic configs that set limits.** Request, persistence and task processing limits, with example
-   numbers you replace with numbers for your cluster, and workflow ID reuse throttling.
+1. **Dynamic configs that set limits.** One block for each limit that
+   [section 3](#3-dynamic-configs-that-set-limits) covers, from request rate limits to workflow size
+   and count limits. The request rate, persistence and history task processing limits, and the
+   adaptive backoff thresholds, have example numbers that you replace with numbers for your cluster.
 2. **Dynamic configs for server features, cluster scaling and restarts, cluster background work
    and metric labels.** The same values on every cluster, used as they are.
 3. **Dynamic configs for one setup**, such as multi-cluster replication. Commented out until your
    cluster has the setup.
 4. **Dynamic configs for troubleshooting.** Commented out. Each troubleshooting dynamic config is for
    one specific problem, and its comment names the problem and the default to put back.
-   [Section 4.9](#49-troubleshooting) links the playbook that covers each problem.
+   [Section 4.9](#49-troubleshooting) links the playbook or recommendation that covers each problem.
 
 Every dynamic config value in the baseline files comes from a recommendation in this knowledge
 base's [playbooks](./README.md).
@@ -209,19 +197,19 @@ Kubernetes ConfigMap ([section 8](#8-using-a-custom-dynamic-config-client)).
 >   pollInterval: "10s"
 > ```
 >
-> Without the `dynamicConfigClient` values, the server reads no dynamic config file, and nothing in
-> the baseline takes effect. [Section 1.2](#12-how-the-server-reads-the-dynamic-config-file)
+> Nothing in the baseline takes effect until the static config has the `dynamicConfigClient`
+> values. [Section 1.2](#12-how-the-server-reads-the-dynamic-config-file)
 > explains what `dynamicConfigClient.filepath` and `dynamicConfigClient.pollInterval` set, and why
 > the example uses `10s`.
 
-This section describes the file-based dynamic config client:
+This section describes the file-based dynamic config client, in six parts:
 
-- [how dynamic configs are named](#11-how-dynamic-configs-are-named);
-- [how the server reads the dynamic config file](#12-how-the-server-reads-the-dynamic-config-file);
-- [how to write a dynamic config in the dynamic config file](#13-writing-a-dynamic-config-in-the-dynamic-config-file);
-- [which constraints and values each dynamic config accepts](#14-finding-which-constraints-and-values-a-dynamic-config-accepts);
-- [how the server handles errors in the dynamic config file](#15-how-the-server-handles-errors-in-the-dynamic-config-file);
-- [how to check the dynamic config file for errors before the server loads the dynamic config file](#16-checking-for-errors-before-the-server-loads-the-dynamic-config-file).
+- [1.1 How dynamic configs are named](#11-how-dynamic-configs-are-named)
+- [1.2 How the server reads the dynamic config file](#12-how-the-server-reads-the-dynamic-config-file)
+- [1.3 Writing a dynamic config in the dynamic config file](#13-writing-a-dynamic-config-in-the-dynamic-config-file)
+- [1.4 Finding which constraints and values a dynamic config accepts](#14-finding-which-constraints-and-values-a-dynamic-config-accepts)
+- [1.5 How the server handles errors in the dynamic config file](#15-how-the-server-handles-errors-in-the-dynamic-config-file)
+- [1.6 Checking for errors before the server loads the dynamic config file](#16-checking-for-errors-before-the-server-loads-the-dynamic-config-file)
 
 ### 1.1 How dynamic configs are named
 
@@ -433,9 +421,8 @@ never writes a dynamic config twice. Where a baseline file shows how to change a
 baseline file already sets, the comment says to replace the entry, never to add a second one.
 
 > <a id="rec-alert-dynamic-config-load-failure"></a>**Recommendation:** alert when a pod fails to
-> load the dynamic config file. A running pod that fails to load a changed dynamic config file keeps
-> the values it loaded before. None of the changes in that dynamic config file apply, and nothing
-> else in the cluster shows it.
+> load the dynamic config file. None of the changes in a dynamic config file that fails to load
+> apply, and nothing else in the cluster shows it.
 >
 > - **From v1.31.0, with the dynamic config file read by the server itself:** provision
 >   [alert 96, Dynamic Config File Failed to Load](../observability/alerts/server/runbooks/96-dynamic-config-load-failure.md).
@@ -443,16 +430,19 @@ baseline file already sets, the comment says to replace the entry, never to add 
 >   panel in the **Dynamic Config** row of the
 >   [Temporal Server dashboard](../observability/dashboards/server/temporal-server-readme.md)
 >   (v2.41.0 and later) shows the load failures of each pod.
-> - **Before v1.31.0, or with a custom dynamic config client:** the panel stays empty and alert 96
->   never fires. Alert on the log message `Unable to update dynamic config.`, which every release
->   logs at log level ERROR each time a pod fails to load the dynamic config file.
+> - **Before v1.31.0:** the panel stays empty and alert 96 never fires. Alert on the log message
+>   `Unable to update dynamic config.`, which every release logs at log level ERROR each time a pod
+>   fails to load the dynamic config file.
+> - **With a custom dynamic config client:** the panel stays empty and alert 96 never fires, and the
+>   server does not log `Unable to update dynamic config.` either. Alert on the ERROR log messages of
+>   the custom dynamic config client ([section 8](#8-using-a-custom-dynamic-config-client)).
 >
 > **The metric behind the panel, `dynamic_config_update_failure`, shows a broken dynamic config file
 > only briefly.** Each pod reads the dynamic config file every `dynamicConfigClient.pollInterval`
 > (static config):
 >
 > - **A broken dynamic config file** sets the metric to `1` until the pod reads the dynamic config
->   file again, and then back to `0`, while the pod still uses the values it loaded before.
+>   file again, and then back to `0`.
 > - **A missing dynamic config file** keeps the metric at `1` until the dynamic config file is back.
 > - **The panel and alert 96 hold a `1` for 10 minutes.** Alert 96 resolves by itself about 10
 >   minutes later, even while the dynamic config file is still broken. Look in the pod log for the
@@ -464,8 +454,7 @@ baseline file already sets, the comment says to replace the entry, never to add 
 > last row of the errors table in this section. Warnings never show on the panel.
 > [Section 1.6](#16-checking-for-errors-before-the-server-loads-the-dynamic-config-file) shows how to
 > find both the warnings and the errors before a change to the dynamic config file reaches the
-> cluster. A starting pod with a broken dynamic config file does not start at all, so no metric
-> comes from the starting pod.
+> cluster. A pod that does not start because of a broken dynamic config file sends no metric.
 
 ### 1.6 Checking for errors before the server loads the dynamic config file
 
@@ -556,9 +545,7 @@ the tool prints, and which server releases the tool covers.
 >   release reports dynamic configs that your release knows as unknown, and misses dynamic configs
 >   that your release does not know.
 > - **Then run the validate-unsafe-dynamic-config tool on the same dynamic config file**, with the
->   server release your cluster runs. The tool reports the values that
->   [section 5](#5-dynamic-configs-never-to-change) says never to set, which the
->   `validate-dynamic-config` check accepts.
+>   server release your cluster runs.
 
 **How dynamic config works is now covered.**
 [Section 2](#2-choosing-the-baseline-dynamic-config-yaml-file-for-your-server-release) explains how
@@ -615,11 +602,15 @@ Some of the dynamic configs that first exist after v1.26.0 need a note:
   `matching.maxTaskQueuesInDeployment` out
   ([section 3.12](#312-worker-versioning)).
 
-**Each baseline file uses the default values of its own server release.** Some default values
-change between server releases. `system.namespaceCacheRefreshInterval`, for example:
+**Each baseline file uses the default values of its own server release, with one exception.** Some
+default values change between server releases. `system.namespaceCacheRefreshInterval`, for example:
 
 - defaults to `10s` up to v1.26.x, so `baseline-v1.26.yaml` sets `10s`.
 - defaults to `2s` from v1.27.0, so every baseline file from `baseline-v1.27.yaml` on sets `2s`.
+
+The exception is `system.enableActivityEagerExecution`, which turns eager activities on. It defaults
+to `false` up to v1.31.x and to `true` from v1.32.0, and every baseline file sets `true`
+([section 4.1](#41-server-features)).
 
 Where a default value differs from the previous minor release, the baseline file says so in a
 comment above the dynamic config. In `baseline-v1.27.yaml`, for example:
@@ -693,7 +684,7 @@ still need values other than the defaults for the features it uses. These playbo
 limits:
 
 - **Multi-cluster replication:** [Namespace Failover — Graceful Handover](./namespace-failover-graceful-handover.md)
-- **Archival outages:** [Detecting & Recovering from an Archival Backend Outage](./detecting-recovering-archival-outage.md)
+- **Archival outages:** [Archival Backend Outage — Detection & Recovery](./detecting-recovering-archival-outage.md)
 - **Nexus and callbacks:** [History Task Processing — Tuning and Troubleshooting](./history-task-processing-tuning.md)
 - **Namespace deletion:** [Namespace Deletion — System Workflow](./namespace-deletion.md)
 - **Task queue partitions:** [Changing Task Queue Partitions](./change-task-queue-partitions.md)
@@ -721,7 +712,8 @@ on the number of pods, the persistence store and the workload of your cluster.
 >   persistence store slows down.** Your cluster sends part of these operations even with no workload
 >   on it. The [Idle Cluster Resource Utilization](./idle-cluster-resource-utilization.md) playbook measures or calculates that part.
 > - **Load test the new values with your workload** before production. In production, each
->   subsection of this section says where to see what its limits reject.
+>   subsection of this section, except [section 3.12](#312-worker-versioning) on worker versioning,
+>   says where to see what its limits reject.
 
 **The limits in this section take effect without a restart of a Temporal service.** Each dynamic
 config in the baseline files that sets a limit applies while the pods run. A pod uses the new value of
@@ -779,9 +771,8 @@ name with neither is a per-pod limit for all namespaces together.
 
 The frontend request rate limits are only an example. The tables in sections
 [3.3](#33-request-rate-limits), [3.4](#34-persistence-limits), [3.5](#35-history-task-processing-limits),
-[3.7](#37-visibility-persistence-limits) and [3.8](#38-archival-limit) show every service and
-namespace limit that the baseline files set, with the
-same **Pods** and **Namespaces** columns. Not every limit can be set service-wide, per pod and per
+[3.7](#37-visibility-persistence-limits) and [3.8](#38-archival-limit) show the limits of those
+sections with the same **Pods** and **Namespaces** columns. Not every limit can be set service-wide, per pod and per
 namespace. One history persistence limit, `history.persistencePerShardNamespaceMaxQPS`, is set per
 shard instead of per pod. [Section 3.4](#34-persistence-limits) explains shards and the per-shard
 limit. The recommendations in [section 3.2](#32-why-a-production-cluster-needs-service-wide-per-pod-and-per-namespace-limits) apply to every limit, not only to the frontend request
@@ -814,8 +805,9 @@ per-pod limit. The per-pod limit is still used in three cases:
 
 - **The service-wide limit is `0`.** `0` is the server default and turns the service-wide limit
   off, so each pod uses its per-pod limit and the total grows with every pod you add. The baseline
-  files set the service-wide limits above `0`, so this case comes up only if a service-wide limit is
-  set back to `0`.
+  files set every service-wide limit above `0`, except the two service-wide namespace limits of the
+  internal-frontend service ([section 3.3](#33-request-rate-limits)). This case then comes up only
+  on internal-frontend pods, or if a service-wide limit is set back to `0`.
 - **A pod has just started.** A pod reads its limits when it starts, and again once a minute. When
   a pod starts, it may not yet know how many pods its service has, and then cannot work out its part
   of the service-wide limit. The pod then uses its per-pod limit for its first minute, until it reads
@@ -956,12 +948,12 @@ the same columns as the frontend table.
 | `matching.rps` | per pod | all together | 1200 | Keeps the default |
 | `matching.namespaceRPS` (v1.32.0+) | per pod | each separately | 0 (uses `matching.rps`) | 75% of `matching.rps` |
 
-**Why the baseline files keep the per-pod request rate limits at their defaults.** No playbook sizes
-the request rate limits yet, so the per-pod limits keep their default values. The other values
+**Why the baseline files keep most per-pod request rate limits at their defaults.** No playbook
+sizes the request rate limits yet, so every per-pod request rate limit keeps its default value,
+except `frontend.namespaceRPS`, `history.namespaceRPS` and `matching.namespaceRPS`. The other values
 follow the recommendations for
 [per-pod and service-wide limits](#rec-per-pod-and-service-wide) and
-[per-namespace limits](#rec-per-namespace-limits). Each frontend service-wide limit is its per-pod limit × the number of frontend pods, and each
-`namespaceRPS` limit is 75% of the `rps` limit of its service.
+[per-namespace limits](#rec-per-namespace-limits).
 
 **How to see that a request rate limit is too low.** Calls that a request rate limit rejects show on
 the **[Resource Exhausted with Cause](../observability/dashboards/server/temporal-server-readme.md#6-throttling-and-limits)** panel of the
@@ -1199,10 +1191,7 @@ different operations to the visibility store:
   record when the run starts, when the run closes, and when the run is deleted at the end of its
   retention period. Each change to the search attributes or memo of the run adds one more write.
 - **Frontend pods perform most reads**, for API calls such as `ListWorkflowExecutions`,
-  `CountWorkflowExecutions` and `ListSchedules`. Each visibility API call makes one read. The
-  frontend request rate limit `frontend.namespaceRPS.visibility`
-  ([section 3.3](#33-request-rate-limits)) caps the visibility API calls for each namespace on each
-  frontend pod.
+  `CountWorkflowExecutions` and `ListSchedules`. Each visibility API call makes one read.
 - **Worker and matching pods perform a few reads** for the server's own work, such as deleting a
   namespace or worker versioning.
 
@@ -1213,7 +1202,8 @@ different operations to the visibility store:
   pods × the `system.visibilityPersistenceMaxWriteQPS` default of 9000). At three writes per
   workflow run, 27,000 writes per second is about 9,000 workflow runs per second.
 - Clients can make up to 30 visibility API calls per second for each namespace (3 frontend pods ×
-  the `frontend.namespaceRPS.visibility` default of 10), far below the read limit.
+  the `frontend.namespaceRPS.visibility` default of 10, [section 3.3](#33-request-rate-limits)),
+  far below the read limit.
 
 The default write limit protects the visibility store only if the visibility store can handle
 27,000 writes per second.
@@ -1291,7 +1281,7 @@ an archival limit that is too low makes archiving slow, on the
 **[Archive Time per History Pod](../observability/dashboards/server/temporal-server-readme.md#21-archival-health)**
 panel of the [Temporal Server dashboard](../observability/dashboards/server/temporal-server-readme.md).
 [Section 3, Detection](./detecting-recovering-archival-outage.md#3-detection), of the
-[Detecting & Recovering from an Archival Backend Outage](./detecting-recovering-archival-outage.md) playbook
+[Archival Backend Outage — Detection & Recovery](./detecting-recovering-archival-outage.md) playbook
 explains how the archival limit shows on the dashboard, including when archival stops completely.
 
 The archival limit protects the archival store.
@@ -1361,7 +1351,8 @@ every client start, however soon the client start comes after the previous run s
 `history.enableWorkflowIdReuseStartTimeValidation` turns workflow ID reuse throttling on. Workflow ID
 reuse throttling refuses a client start of a workflow ID whose current run started less than
 `history.workflowIdReuseMinimalInterval` ago. The client gets `RESOURCE_EXHAUSTED` with the cause
-`BusyWorkflow`.
+`BusyWorkflow`. With `history.workflowIdReuseMinimalInterval` at `0`, workflow ID reuse throttling
+refuses no client start.
 
 For example, a client starts the workflow ID `order-123` ten times within one second, with the
 `TerminateIfRunning` workflow ID reuse policy. With workflow ID reuse throttling off, each start
@@ -1406,16 +1397,6 @@ by default only leftover history older than 60 days. With `1h`, the history scav
 leftover history at its next run, about every 12 hours. The
 [History Growth from Duplicate Workflow Starts playbook](./history-growth-duplicate-workflow-starts.md#server-side-start-limits-and-what-each-does-to-leftover-history)
 covers the leftover history.
-
-**How workflow ID reuse throttling and `history.workflowIdReuseMinimalInterval` work together.**
-Workflow ID reuse throttling uses the time that `history.workflowIdReuseMinimalInterval` sets. The
-table shows what each setup does to continue-as-new, workflow retries and client starts.
-
-| Setup | Continue-as-new and workflow retries | Client starts |
-|---|---|---|
-| Server defaults, with workflow ID reuse throttling off and `history.workflowIdReuseMinimalInterval` at `1s` | Delayed until 1 second after the previous run started | Never refused |
-| Baseline files, with workflow ID reuse throttling on and `history.workflowIdReuseMinimalInterval` at `1s` | Delayed until 1 second after the previous run started | Refused for 1 second after the current run started |
-| `history.workflowIdReuseMinimalInterval` at `0` | Never delayed | Never refused, even with workflow ID reuse throttling on |
 
 `history.workflowIdReuseMinimalInterval`, `history.enableWorkflowIdReuseStartTimeValidation` and
 `worker.historyScannerDataMinAge` take effect without a restart of a Temporal service.
@@ -1555,9 +1536,10 @@ ERROR by default.
 > `system.logAllReqErrors` logs every failed API call of the namespace, not only refused batch
 > operations.
 
-The baseline files do not set `system.logAllReqErrors`. To turn `system.logAllReqErrors` on for one
-namespace, add this entry to your dynamic config file. Every other namespace keeps the default
-`false`:
+The baseline files carry the `system.logAllReqErrors` entry commented out, with the dynamic configs
+for troubleshooting ([section 4.9](#49-troubleshooting)). To turn `system.logAllReqErrors` on for one
+namespace, remove the comment marks and put your namespace name in the entry. Every other namespace
+keeps the default `false`:
 
 ```yaml
 system.logAllReqErrors:
@@ -1566,7 +1548,7 @@ system.logAllReqErrors:
       namespace: 'your-namespace'
 ```
 
-To turn `system.logAllReqErrors` off again, remove the entry from your dynamic config file.
+To turn `system.logAllReqErrors` off again, put the comment marks back.
 
 **How to turn batch operations off for one namespace.** `frontend.enableBatcher` turns batch
 operations on or off for each namespace, and is `true` by default. With `frontend.enableBatcher`
@@ -1641,10 +1623,16 @@ schedule dynamic config can be set for each namespace.
 | `worker.perNamespaceWorkerOptions` | A default for each option, listed in the [table of worker options](#schedule-worker-options) | Not set, so every option keeps the default |
 
 - `worker.schedulerNamespaceStartWorkflowRPS` is the most workflows per second that the schedules of
-  one namespace start together. The start limit delays starts above the limit and never drops a
-  start. A start can still fail for other reasons, such as errors from the cluster. The
+  one namespace start together. The start limit delays starts above the limit:
+  - **A delayed start still happens.**
+  - **A delayed schedule can skip its next starts.** While a schedule waits for the start limit, the
+    schedule starts nothing else. Each schedule has a catch-up window, a setting of the schedule
+    that says how late a start can still happen. A start that is already later than the catch-up
+    window when the wait ends is skipped.
+
+  A start can also fail for other reasons, such as errors from the cluster. The
   **[Schedule Starts Missed, Dropped or Failed](../observability/dashboards/server/temporal-server-readme.md#26-schedules)**
-  panel shows such starts.
+  panel shows skipped and failed starts.
 - `worker.perNamespaceWorkerCount` is the number of workers that run the schedules of one
   namespace. The server spreads the workers over the worker pods. At the default of 1, one worker
   runs every schedule of the namespace.
@@ -1740,9 +1728,11 @@ worker.perNamespaceWorkerOptions:
 ```
 
 **When a changed schedule dynamic config applies.** None of the schedule dynamic configs needs a
-restart of a Temporal service. Each worker pod uses a changed schedule dynamic config as soon as the
-pod reads the changed dynamic config file
-([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)).
+restart of a Temporal service. From v1.26.2, each worker pod uses a changed schedule dynamic config
+as soon as the pod reads the changed dynamic config file
+([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)). On v1.26.0 and v1.26.1, a worker
+pod uses a changed `worker.schedulerNamespaceStartWorkflowRPS` up to one minute later, and a changed
+`worker.perNamespaceWorkerCount` or `worker.perNamespaceWorkerOptions` up to 10 minutes later.
 
 **How to monitor the schedule starts of each namespace.** The
 **[Schedules](../observability/dashboards/server/temporal-server-readme.md#26-schedules)** row of
@@ -1792,21 +1782,23 @@ versioning, which the baseline files set to their default values.
 **What worker versioning is.** With worker versioning, each build of your workers is a version of a
 worker deployment. The server keeps a list of the versions of each worker deployment, and of the
 task queues that each version polls. Worker versioning with worker deployments is on by default from
-v1.28.0 ([section 4.1](#41-server-features)). The baseline files for v1.26 and v1.27 leave worker
-versioning off.
+v1.28.0 ([section 4.1](#41-server-features)). v1.26 does not have worker versioning with worker
+deployments, and the baseline file for v1.27 keeps worker versioning off, the default of v1.27.
 
 > <a id="rec-worker-versioning-before-v128"></a>**Recommendation:** on v1.26 and v1.27, keep
 > changing workflow code safely with the versioning APIs of your SDK, such as patching. Consider
 > worker versioning in addition, once you upgrade to v1.28 or later.
 
 **Dynamic configs for worker versioning.** Six dynamic configs limit worker versioning in each
-namespace, and the baseline files keep the defaults of all six:
+namespace. Each baseline file keeps the default of every worker versioning dynamic config that its
+server release has. `baseline-v1.26.yaml` sets none, because worker versioning with worker
+deployments starts in v1.27.0:
 
 | Dynamic config | What the dynamic config limits, for one namespace | Release where the dynamic config was added | Default | What the baseline files set |
 |---|---|---|---|---|
 | `matching.maxDeployments` | Worker deployments | v1.27.0 | 100 | Keeps the default |
 | `matching.maxVersionsInDeployment` | Versions in one worker deployment | v1.27.0 | 100 | Keeps the default |
-| `matching.maxTaskQueuesInDeployment` | Task queues in one worker deployment | v1.27.0 | 1,000 | Keeps the default |
+| `matching.maxTaskQueuesInDeployment` | Task queues in one worker deployment | v1.27.0 (also in v1.26.2 and v1.26.3, see [section 2.1](#21-why-each-minor-release-has-its-own-baseline-dynamic-config-yaml-file)) | 1,000 | Keeps the default |
 | `matching.maxTaskQueuesInDeploymentVersion` | Task queues in one version | v1.27.0 | 100 | Keeps the default |
 | `matching.maxVersionsInTaskQueue` | Versions on one task queue | v1.30.0 | 200 | Keeps the default |
 | `frontend.globalNamespaceWorkerDeploymentReadRPS` | Calls per second that describe a worker deployment or a version, for all frontend pods together | v1.31.0 | 50 | Keeps the default |
@@ -1822,9 +1814,9 @@ the size of its event history.
 
 ### 3.13 Workflow size and count limits
 
-**What a workflow size or count limit is.** The limits in [sections 3.3](#33-request-rate-limits) to
-[3.12](#312-worker-versioning) cap how much work a
-Temporal service takes on each second. The limits in this section cap one workflow instead. Each
+**What a workflow size or count limit is.** Most limits in [sections 3.3](#33-request-rate-limits)
+to [3.12](#312-worker-versioning) cap the work of a Temporal service or of a namespace. The limits in
+this section cap one workflow instead. Each
 limit caps the size or the count of something in one workflow, such as the size of its event
 history or the number of its activities that have not finished. Most workflow size and count limits
 can be set for each namespace.
@@ -1870,7 +1862,7 @@ dynamic configs are:
 > workflows are told to continue as new well before they reach the limit.
 
 **The workflow size and count limits are the same on every release.** Each default of a workflow size and count limit,
-and of a warning and continue-as-new dynamic config, is the same on every release from v1.26 to v1.32 that has the dynamic config. Like the limits in [sections 3.3](#33-request-rate-limits) to
+and of a warning and continue-as-new dynamic config, is the same on every release from v1.26 to v1.32 that has the dynamic config. Like most limits in [sections 3.3](#33-request-rate-limits) to
 [3.12](#312-worker-versioning), a changed value applies
 without a restart of a Temporal service, at most one minute after the pods read the changed dynamic
 config file ([section 1.2](#12-how-the-server-reads-the-dynamic-config-file)).
@@ -1888,12 +1880,17 @@ file. When the workers of a namespace are slow to complete updates, one workflow
 updates that have not completed yet. The server then refuses new updates to that workflow with
 `RESOURCE_EXHAUSTED`.
 
-> <a id="rec-max-in-flight-updates"></a>**Recommendation:** fix the workers first. Raise
-> `history.maxInFlightUpdates` only for the namespace whose workers are slow, with a namespace
-> constraint ([section 1.3](#13-writing-a-dynamic-config-in-the-dynamic-config-file)), and only
-> until the workers are fixed. Then set `history.maxInFlightUpdates` back to 10. Temporal engineers
-> have raised this limit for a short time in the same way, while the workers of a namespace were
-> being fixed.
+> <a id="rec-max-in-flight-updates"></a>**Recommendation:**
+>
+> - **Fix the workers first.**
+> - **Raise `history.maxInFlightUpdates` only for the namespace that needs the raise**, with a
+>   namespace constraint ([section 1.3](#13-writing-a-dynamic-config-in-the-dynamic-config-file)).
+>   Never raise `history.maxInFlightUpdates` for every namespace.
+> - **Set `history.maxInFlightUpdates` back to 10 once the workers are fixed.** Keep a raise only
+>   for a use case whose workflows need more than 10 updates in flight, and then no higher than 30.
+>
+> Temporal engineers have raised this limit for a short time in the same way, while the workers of a
+> namespace were being fixed.
 
 **Dynamic configs that set limits are now covered.**
 [Section 4](#4-other-dynamic-configs-that-the-baseline-covers-for-a-production-cluster) covers the
@@ -1952,9 +1949,7 @@ v1.31 is off.
 
 **Eager activities are on in every baseline file, also on v1.26 to v1.31.** With eager activities,
 the server hands a new activity straight to the worker that completed the workflow task, instead of
-putting the activity on the task queue. On v1.26 to v1.31, the server default of
-`system.enableActivityEagerExecution` is `false`, and the baseline files set
-`system.enableActivityEagerExecution` to `true`. The baseline files turn eager activities on for two
+putting the activity on the task queue. The baseline files turn eager activities on for two
 reasons:
 
 - The SDKs ask the server for eager activities by default. An SDK stops asking only when the worker
@@ -2150,9 +2145,10 @@ The matching service has three dynamic configs for pod stops and starts.
 
 > <a id="rec-matching-align-at-most-10s"></a>**Recommendation:** keep `matching.alignMembershipChange`
 > at `10s` or lower. The server never plans a move of task queue partitions 15 seconds or more ahead,
-> and adds about 3 seconds for the other matching pods to learn about the move. With `12s` or more,
-> the next multiple is sometimes too far ahead. The stopping or starting matching pod then does not
-> wait for the next multiple, as if `matching.alignMembershipChange` were off.
+> and adds about 3 seconds for the other matching pods to learn about the move. `11s` and `12s` still
+> fit within the 15 seconds, but leave little or no room. With `13s` or more, the next multiple is
+> sometimes too far ahead. The stopping or starting matching pod then does not wait for the next
+> multiple, as if `matching.alignMembershipChange` were off.
 
 ##### 2. `matching.shutdownDrainDuration`
 
@@ -2190,8 +2186,8 @@ The frontend service has two dynamic configs for pod stops.
 - **Baseline files:** keep the default, with `10s` as a commented-out example. The
   [recommendation for `frontend.shutdownFailHealthCheckDuration`](#rec-frontend-fail-health-check)
   says when to set `10s`.
-- **When `frontend.shutdownFailHealthCheckDuration` helps:** only behind a load balancer that
-  checks the gRPC health of each frontend pod:
+- **When `frontend.shutdownFailHealthCheckDuration` helps** depends on the load balancer in front of
+  the frontend pods:
   - **Behind a load balancer that checks the gRPC health of each frontend pod.** During the wait,
     the load balancer sees the stopping frontend pod as unhealthy and moves new requests to the
     other frontend pods. The stopping frontend pod still answers the requests that reach it during
@@ -2244,7 +2240,10 @@ in the [Idle Cluster Resource Utilization](./idle-cluster-resource-utilization.m
 each piece of the background work.
 
 **What the baseline files set for cluster background work.** Every baseline file sets each
-background work dynamic config explicitly, to the default value of its own server release. When a
+background work dynamic config explicitly, to the default value of its own server release. The
+exceptions are three matching dynamic configs that need a later patch release, which are commented
+out in the baseline files for v1.26 and v1.30
+([section 2.2](#22-dynamic-configs-that-need-a-later-patch-release)). When a
 cluster moves to the baseline file, each background work dynamic config that was changed on that
 cluster goes back to its default value.
 [Section 2.1](#21-why-each-minor-release-has-its-own-baseline-dynamic-config-yaml-file) covers the
@@ -2263,9 +2262,9 @@ defaults that differ between server releases.
 | History | `history.visibilityProcessorUpdateAckInterval` | How often each history shard records which visibility tasks are done, and deletes them | `30s` |
 | History | `history.archivalProcessorUpdateAckInterval` | How often each history shard records which archival tasks are done, and deletes them | `30s` |
 | History | `history.outboundProcessorUpdateAckInterval` | How often each history shard records which outbound tasks are done, and deletes them | `30s` |
-| Matching | `matching.getUserDataRefresh` | How often the matching service reads the settings of each task queue | `5m` |
+| Matching | `matching.getUserDataRefresh` (v1.26.2 and later) | How often the matching service reads the settings of each task queue | `5m` |
 | Matching | `matching.updateAckInterval` | How often each loaded task queue partition writes its state to the database | `1m`, and `5m` for the task queue of the per-namespace worker. Every baseline file sets `1m` with no task queue named, which leaves the `5m` in place |
-| Matching | `matching.nexusEndpointsRefreshInterval` | How often one matching pod reads the list of Nexus endpoints from the database | `10s` |
+| Matching | `matching.nexusEndpointsRefreshInterval` (v1.26.2 and later) | How often one matching pod reads the list of Nexus endpoints from the database | `10s` |
 | Matching | `matching.backlogMetricsEmitInterval` (v1.30.2 and later) | How often the matching service reports the backlog of each task queue partition to metrics | `1m` |
 | Every service | `system.namespaceCacheRefreshInterval` | How often every pod reads the list of namespaces from the database | `2s` |
 | Every service | `system.clusterMetadataRefreshInterval` | How often every pod reads the cluster metadata from the database, such as the addresses of other clusters | `1m` |
@@ -2667,16 +2666,16 @@ to change for a short time while troubleshooting a problem, and to put back afte
 
 Some dynamic configs help while you troubleshoot one problem, such as an archival backend outage
 or a stalled namespace deletion. Each of these dynamic configs is changed for that one problem
-only, and goes back to its default once the problem is fixed. The baseline files carry these
-dynamic configs commented out, each with the problem the dynamic config is for and the default to
-put back. A playbook for each problem explains when to change the dynamic config.
+only. The baseline files carry these dynamic configs commented out, each with the problem the
+dynamic config is for and the default to put back. A playbook, or a recommendation in this playbook, explains when to change the dynamic
+config for each problem.
 
-**The dynamic configs for troubleshooting, by problem.** Each row names one problem, the dynamic config to change,
-and the default to put back once the problem is fixed:
+**The dynamic configs for troubleshooting, by problem.** Each row names one problem, the dynamic
+config to change, and the default to put back:
 
 | Problem | Dynamic config | Change | Default to put back | Playbook |
 |---|---|---|---|---|
-| An archival backend outage that lasts | `history.archivalProcessorMaxPollRPS` and `history.archivalProcessorSchedulerWorkerCount` | `1` and `0`, which pause archival | `20` and `512` | [Detecting & Recovering from an Archival Backend Outage, section 5](./detecting-recovering-archival-outage.md#5-recommended-action--pause-archival) |
+| An archival backend outage that lasts | `history.archivalProcessorMaxPollRPS` and `history.archivalProcessorSchedulerWorkerCount` | `1` and `0`, which pause archival | `20` and `512` | [Archival Backend Outage — Detection & Recovery, section 5](./detecting-recovering-archival-outage.md#5-recommended-action--pause-archival) |
 | A visibility store that fails writes for more than about an hour | `history.TaskDLQUnexpectedErrorAttempts` | `500`, about 20 hours of retries | `70` | [Dual Visibility Operations, section 3.5](./dual-visibility.md#35-buying-more-time) |
 | A hot shard that has fallen far behind | `history.emitShardLagLog` | `true`, which makes the history service log the shards that are far behind | `false` | [Hot Shard — Detection & Remediation, step 5](./hot-shard-detection-remediation.md#step-5--get-the-exact-shard-if-you-need-it) |
 | Task cleanup that has stalled in one namespace | `history.timerProcessorSchedulerActiveRoundRobinWeights` | `preemptable: 5` for that namespace only | `high: 10`, `low: 9`, `preemptable: 1` | [History Task Table Growth — Stuck Queue Cleanup, section 5.4](./history-task-table-growth.md#54-whether-to-change-the-priority-weights) |
@@ -2746,13 +2745,16 @@ To check a dynamic config file against the two tables of this section, run the
 | `history.archivalBackendMaxRPS` | Set to `0`, or below `2` while history archival and visibility archival are both on | The history service refuses every archive request, and archival stops completely | Live | [Section 3.8](#rec-archival-limit) |
 | The background work dynamic configs, such as `system.clusterMetadataRefreshInterval` | Set to `0` | The background work runs far more often, or without any pause. With `system.clusterMetadataRefreshInterval` at `0`, no pod of the cluster can start | Live, except `system.clusterMetadataRefreshInterval`, which applies at the next pod start | [Section 4.3](#rec-background-never-zero) |
 | The `BacklogCap` field of `matching.partitionScaler` | Set above `0` | Tasks can wait while SDK workers sit idle | Live | [Section 4.5](#rec-partition-scaler-settings) |
-| The workflow size and count limits, such as `limit.blobSize.error`, and their warning and continue-as-new values | Change from the default | A higher limit only lets a workflow grow further. The workflow code needs a fix instead | Live | [Section 3.13](#rec-keep-workflow-limit-defaults) |
+| The workflow size and count limits, such as `limit.blobSize.error`, and their warning and continue-as-new values, except `history.maxInFlightUpdates` | Change from the default | A higher limit only lets a workflow grow further. The workflow code needs a fix instead | Live | [Section 3.13](#rec-keep-workflow-limit-defaults) |
+| `history.maxInFlightUpdates` | Raise for every namespace. Leave above `10` after the workers of the namespace are fixed, unless a use case needs more updates in flight, and then never above `30` | More updates of one workflow wait for slow workers. The workers need a fix instead | Live | [Section 3.13](#rec-max-in-flight-updates) |
+| `system.enableNamespaceNotActiveAutoForwarding`, `history.standbyTaskMissingEventsDiscardDelay`, `history.ReplicationExecutableTaskErrorRetryMaxAttempts`, `history.ReplicationExecutableTaskErrorRetryExpiration` | Lower from the default on a multi-cluster setup, or set `system.enableNamespaceNotActiveAutoForwarding` to `false` | Requests stop reaching the active cluster, or workflows become more likely to get stuck after a handover | Live | [Section 4.7](#rec-multi-cluster-keep-defaults) |
+| `history.alignMembershipChange` (v1.27.0 and later) | Set above `0s`, which turns it on, while `history.persistenceGlobalMaxQPS` or `history.persistenceGlobalNamespaceMaxQPS` is set | Each time a history pod restarts, the workflows on its shards fail for about a minute | Live. The failures start at the next history pod restart | [Section 4.2](#rec-history-align-off) |
+| `system.secondaryVisibilityWritingMode` | Set to anything other than exactly `"off"`, `"on"` or `"dual"` | Every visibility write fails | Live | [Section 4.8](#rec-visibility-write-mode) |
 
 **Dynamic configs never to change that other playbooks cover.**
 
 | Dynamic config | What never to do | What happens | When a new value takes effect | Where a playbook explains why |
 |---|---|---|---|---|
-| `system.enableNamespaceNotActiveAutoForwarding`, `history.standbyTaskMissingEventsDiscardDelay`, `history.ReplicationExecutableTaskErrorRetryMaxAttempts`, `history.ReplicationExecutableTaskErrorRetryExpiration` | Lower from the default on a multi-cluster setup, or set `system.enableNamespaceNotActiveAutoForwarding` to `false` | Requests stop reaching the active cluster, or workflows become more likely to get stuck after a handover | Live | [Section 4.7](#rec-multi-cluster-keep-defaults) |
 | `history.TaskDLQEnabled` | Set to `false` | A history task that keeps failing is retried with no end. A history task that fails with an error the server cannot recover from is dropped, with only a line in the server log | Live | [Visibility and Archival Tasks in the DLQ, section 2](./visibility-archival-tasks-dlq.md#2-how-visibility-and-archival-tasks-reach-the-dlq) |
 | `history.visibilityProcessorEnableCloseWorkflowCleanup` | Set to `true` | When a workflow closes, the server removes the workflow's memo and search attributes from the primary persistence store. Turning the dynamic config off again does not bring them back | Live | [Visibility and Archival Tasks in the DLQ, section 6](./visibility-archival-tasks-dlq.md#6-close-workflow-cleanup-turned-on) |
 | `admin.matchingNamespaceToPartitionDispatchRate`, `admin.matchingNamespaceTaskqueueToPartitionDispatchRate` | Set to `0` | SDK workers stop receiving tasks from every task queue that the dynamic config covers | Live | [Changing Task Queue Partitions](./change-task-queue-partitions.md#where-a-task-queues-dispatch-rate-limit-comes-from) |
@@ -2858,8 +2860,8 @@ Apply the merged dynamic config file in four steps:
 >   pass the `validate-dynamic-config` check ([section 1.6](#16-checking-for-errors-before-the-server-loads-the-dynamic-config-file)),
 >   and a limit that is too low shows only under load.
 
-**Baseline dynamic configs that need pods to restart.** Every dynamic config in the baseline files
-applies while the pods run, except the three metric label dynamic configs and
+**Baseline dynamic configs that need pods to restart.** Every dynamic config that the baseline files
+set applies while the pods run, except the three metric label dynamic configs and
 `system.clusterMetadataRefreshInterval`. A new value of one of these dynamic configs applies only
 after the pods in the **What a new value needs** column restart:
 
@@ -2913,8 +2915,9 @@ when you upgrade the server to a new release.
 
 ## 7. Keeping the baseline right across upgrades
 
-Each baseline file sets only the dynamic configs that its own minor release has, with the default
-values of that minor release ([section 2.1](#21-why-each-minor-release-has-its-own-baseline-dynamic-config-yaml-file)).
+Each baseline file sets only the dynamic configs that its own minor release has. Where a baseline
+file writes out a default value, it is the default value of that minor release
+([section 2.1](#21-why-each-minor-release-has-its-own-baseline-dynamic-config-yaml-file)).
 When you upgrade the server to the next minor release, your dynamic config file moves to the
 baseline file of the next minor release too.
 
@@ -3070,6 +3073,10 @@ of the following, unless your code does it:
 - **The metric `dynamic_config_update_failure`** comes from the file-based dynamic config client,
   from v1.31.0. The [alert on dynamic config load failures](#rec-alert-dynamic-config-load-failure)
   uses `dynamic_config_update_failure`.
+- **The message `Unable to update dynamic config.`** comes from the file-based dynamic config
+  client. Before v1.31.0, the
+  [alert on dynamic config load failures](#rec-alert-dynamic-config-load-failure) uses this message
+  instead of `dynamic_config_update_failure`.
 
 **How fast a changed dynamic config value reaches the server.** The file-based dynamic config
 client passes each changed value to the server in the same load that reads the changed dynamic

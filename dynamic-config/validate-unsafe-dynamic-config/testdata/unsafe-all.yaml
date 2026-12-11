@@ -20,6 +20,12 @@ matching.updateAckInterval:
   - constraints:
       taskQueueName: orders-tq
     value: "0"
+# allowed-values, string: the server compares exactly, so "Dual" is not "dual"
+system.secondaryVisibilityWritingMode:
+  - value: "Dual"
+# above, duration, with only_if: a warning
+history.alignMembershipChange:
+  - value: 10s
 # forbidden-value, float 0
 admin.matchingNamespaceToPartitionDispatchRate:
   - value: 0
@@ -34,6 +40,11 @@ limit.historyCount.warn:
   - constraints:
       namespace: payments
     value: 5000
+# changed-from-default with only_if, int (raised), for one namespace: a warning
+history.maxInFlightUpdates:
+  - constraints:
+      namespace: payments
+    value: 20
 # changed-from-default, float
 history.maxTotalUpdates.suggestContinueAsNewThreshold:
   - value: 0.5
