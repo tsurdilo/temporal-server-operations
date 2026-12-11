@@ -30,6 +30,20 @@ A dynamic config that needs a later patch release is commented out in its baseli
 ([section 2.2](../playbooks/production-baseline-dynamic-config.md#22-dynamic-configs-that-need-a-later-patch-release)
 of the playbook).
 
+## Checking a dynamic config file
+
+Check a dynamic config file in two steps before the dynamic config file reaches a cluster:
+
+1. Run the `validate-dynamic-config` command of the `temporal-server` binary of the release your
+   cluster runs. The command checks that the server can load the dynamic config file
+   ([section 1.6](../playbooks/production-baseline-dynamic-config.md#16-checking-for-errors-before-the-server-loads-the-dynamic-config-file)
+   of the playbook).
+2. Run the
+   [validate-unsafe-dynamic-config tool](./validate-unsafe-dynamic-config/README.md). The tool
+   reports the dynamic config values that
+   [section 5](../playbooks/production-baseline-dynamic-config.md#5-dynamic-configs-never-to-change)
+   of the playbook says never to set.
+
 ## Updates for new server releases
 
 The baseline files and the

@@ -530,6 +530,21 @@ for example, the `validate-dynamic-config` check accepts any text for
 `system.secondaryVisibilityWritingMode`, and a misspelt value stops every visibility write
 ([Dual Visibility Operations playbook](./dual-visibility.md#a-typo-in-this-setting-stops-all-visibility-writes)).
 
+This repository has a second check for a dynamic config file, the
+[validate-unsafe-dynamic-config tool](../dynamic-config/validate-unsafe-dynamic-config/README.md).
+The tool checks a dynamic config file for the values that
+[section 5](#5-dynamic-configs-never-to-change) says never to set, such as `0` for
+`matching.updateAckInterval`. The `validate-dynamic-config` check accepts such values, because such
+values have the right type. Run the tool after the `validate-dynamic-config` check, from the folder
+of the tool, with the server release your cluster runs:
+
+```bash
+go run . --release 1.31 path/to/dynamic-config-file.yaml
+```
+
+The [README of the tool](../dynamic-config/validate-unsafe-dynamic-config/README.md) explains what
+the tool prints, and which server releases the tool covers.
+
 > <a id="rec-validate-dynamic-config"></a>**Recommendation:**
 >
 > - **Run `validate-dynamic-config` on the dynamic config file before every change to the dynamic
@@ -540,6 +555,10 @@ for example, the `validate-dynamic-config` check accepts any text for
 >   cluster.** Whether a dynamic config is known depends on the server release. A binary of another
 >   release reports dynamic configs that your release knows as unknown, and misses dynamic configs
 >   that your release does not know.
+> - **Then run the validate-unsafe-dynamic-config tool on the same dynamic config file**, with the
+>   server release your cluster runs. The tool reports the values that
+>   [section 5](#5-dynamic-configs-never-to-change) says never to set, which the
+>   `validate-dynamic-config` check accepts.
 
 **How dynamic config works is now covered.**
 [Section 2](#2-choosing-the-baseline-dynamic-config-yaml-file-for-your-server-release) explains how
@@ -2711,6 +2730,10 @@ The two tables below list the dynamic configs that this playbook and the other
 do, what happens, when a new value takes effect, and where a playbook explains why. Leaving a dynamic config
 out of the two tables does not make that dynamic config safe to change.
 
+To check a dynamic config file against the two tables of this section, run the
+[validate-unsafe-dynamic-config tool](../dynamic-config/validate-unsafe-dynamic-config/README.md)
+([section 1.6](#16-checking-for-errors-before-the-server-loads-the-dynamic-config-file)).
+
 **Dynamic configs never to change that this playbook covers.**
 
 | Dynamic config | What never to do | What happens | When a new value takes effect | Where a playbook explains why |
@@ -2776,8 +2799,13 @@ difference is one of three kinds:
   dynamic config. Keep your value only when you know why your cluster needs your value.
 - **Your dynamic config file sets a dynamic config that the baseline file leaves out.** First look
   for the dynamic config in the two tables of
-  [section 5](#5-dynamic-configs-never-to-change). Keep the dynamic config only when the dynamic
-  config is not in the two tables of [section 5](#5-dynamic-configs-never-to-change), and you know why your cluster needs the dynamic
+  [section 5](#5-dynamic-configs-never-to-change). The
+  [validate-unsafe-dynamic-config tool](../dynamic-config/validate-unsafe-dynamic-config/README.md)
+  reports every dynamic config value in your dynamic config file that
+  [section 5](#5-dynamic-configs-never-to-change) says never to set
+  ([section 1.6](#16-checking-for-errors-before-the-server-loads-the-dynamic-config-file)). Keep the
+  dynamic config only when the dynamic config is not in the two tables of
+  [section 5](#5-dynamic-configs-never-to-change), and you know why your cluster needs the dynamic
   config.
 
 > <a id="rec-merge-once"></a>**Recommendation:** when you merge your dynamic config file into the
@@ -2808,6 +2836,11 @@ Apply the merged dynamic config file in four steps:
 
    Read the printed output, not the exit code. The command ends with exit code `0` even when the
    command prints an error.
+
+   Then run the
+   [validate-unsafe-dynamic-config tool](../dynamic-config/validate-unsafe-dynamic-config/README.md)
+   on the merged dynamic config file, and go through every dynamic config value that the tool
+   reports ([section 1.6](#16-checking-for-errors-before-the-server-loads-the-dynamic-config-file)).
 3. **Apply the merged dynamic config file to a test cluster**, and confirm the new values there
    ([section 6.3](#63-confirming-that-the-cluster-uses-the-new-dynamic-config-values)).
 4. **Apply the merged dynamic config file to the production cluster**, and confirm the new values

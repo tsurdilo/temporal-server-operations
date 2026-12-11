@@ -1,0 +1,17 @@
+# Example file for the README: three values the baseline playbook says never to set, one that
+# depends on the cluster setup, and one entry the server never uses.
+history.TaskDLQEnabled:
+  - value: false
+frontend.namespaceRPS:
+  - constraints:
+      namespace: orders
+    value: 2400
+matching.updateAckInterval:
+  - value: 0s
+system.enableNamespaceNotActiveAutoForwarding:
+  - value: false
+# A namespace constraint on a global setting: the server never matches it, so it is not reported.
+history.shardIOTimeout:
+  - constraints:
+      namespace: orders
+    value: 1s

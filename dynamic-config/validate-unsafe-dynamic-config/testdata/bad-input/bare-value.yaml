@@ -1,0 +1,2 @@
+# A bare value instead of a list of entries.
+history.TaskDLQEnabled: false

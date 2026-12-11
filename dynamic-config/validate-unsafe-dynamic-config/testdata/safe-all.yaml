@@ -1,0 +1,57 @@
+# NEGATIVE test data: nothing below may be reported (checked with --release 1.32).
+# Each entry sits right next to a value that would be reported.
+
+# The value right next to the forbidden one
+history.workflowIdReuseMinimalInterval:
+  - value: 1s
+matching.updateAckInterval:
+  - value: 1m
+  - constraints:
+      taskQueueName: orders-tq
+    value: 5s
+worker.enableNamespaceBatcher:
+  - value: true
+# Per-pod limit 0 is allowed while the service-wide limit is set
+history.persistenceMaxQPS:
+  - value: 0
+history.persistenceGlobalMaxQPS:
+  - value: 18000
+# Per-namespace limit below its shared limit
+frontend.namespaceRPS:
+  - value: 1800
+frontend.rps:
+  - value: 2400
+# Defaults written in another form are still the default
+limit.blobSize.error:
+  - value: 2097152
+history.shardIOTimeout:
+  - value: 5000ms
+history.taskSchedulerRateLimiterStartupDelay:
+  - value: 5
+system.deadlock.Interval:
+  - value: 1m
+# Archival limit at 2 is neither a finding nor a warning
+history.archivalBackendMaxRPS:
+  - value: 2
+# BacklogCap 0 is the default
+matching.partitionScaler:
+  - value:
+      BacklogCap: 0
+      Enabled: true
+# A bad value the server never uses: a namespace constraint on a cluster-wide setting
+history.TaskDLQEnabled:
+  - value: true
+  - constraints:
+      namespace: payments
+    value: false
+# A value the server cannot convert: the server uses the default instead
+history.enableParentClosePolicy:
+  - value: "maybe"
+# Multi-cluster settings at or above their defaults
+history.standbyTaskMissingEventsDiscardDelay:
+  - value: 30m
+history.ReplicationExecutableTaskErrorRetryMaxAttempts:
+  - value: 80
+# A setting that no rule covers
+history.rps:
+  - value: 1

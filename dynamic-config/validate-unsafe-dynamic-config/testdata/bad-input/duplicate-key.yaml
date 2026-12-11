@@ -1,0 +1,5 @@
+# The same dynamic config written twice: the server ignores the whole file.
+history.TaskDLQEnabled:
+  - value: true
+history.TaskDLQEnabled:
+  - value: false

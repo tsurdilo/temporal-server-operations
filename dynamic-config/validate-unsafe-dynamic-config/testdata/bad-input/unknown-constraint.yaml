@@ -1,0 +1,5 @@
+# A constraint name the server does not know.
+history.TaskDLQEnabled:
+  - value: false
+    constraints:
+      cluster: c1

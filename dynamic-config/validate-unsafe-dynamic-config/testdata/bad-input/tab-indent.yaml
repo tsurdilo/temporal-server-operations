@@ -1,0 +1,3 @@
+# A tab used for indentation; YAML does not allow tabs there.
+history.TaskDLQEnabled:
+	- value: false

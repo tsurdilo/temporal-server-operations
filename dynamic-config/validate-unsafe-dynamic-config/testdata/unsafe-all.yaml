@@ -1,0 +1,60 @@
+# POSITIVE test data: every entry below must be reported (checked with --release 1.32).
+# Each kind of rule appears at least once, in the different ways a value can be written.
+
+# forbidden-value, bool written as a string
+worker.enableNamespaceBatcher:
+  - value: "false"
+# forbidden-value, bool, for one namespace only
+history.enableParentClosePolicy:
+  - constraints:
+      namespace: payments
+    value: false
+# forbidden-value, duration written as a plain number (the server reads it as seconds)
+history.workflowIdReuseMinimalInterval:
+  - value: 0
+# forbidden-value, int 0 with no service-wide limit set
+matching.persistenceMaxQPS:
+  - value: 0
+# forbidden-value, duration "0" for one task queue
+matching.updateAckInterval:
+  - constraints:
+      taskQueueName: orders-tq
+    value: "0"
+# forbidden-value, float 0
+admin.matchingNamespaceToPartitionDispatchRate:
+  - value: 0
+# forbidden-value, bool true
+history.visibilityProcessorEnableCloseWorkflowCleanup:
+  - value: true
+# changed-from-default, int (raised)
+limit.blobSize.error:
+  - value: 4194304
+# changed-from-default, int (lowered), for one namespace
+limit.historyCount.warn:
+  - constraints:
+      namespace: payments
+    value: 5000
+# changed-from-default, float
+history.maxTotalUpdates.suggestContinueAsNewThreshold:
+  - value: 0.5
+# changed-from-default, duration
+system.deadlock.Interval:
+  - value: 30s
+# below, finding
+history.archivalBackendMaxRPS:
+  - value: 0.5
+# above, structured value field
+matching.partitionScaler:
+  - value:
+      BacklogCap: 1000
+# equal-to-other, both set
+history.persistenceNamespaceMaxQPS:
+  - value: 6000
+history.persistenceMaxQPS:
+  - value: 6000
+# only_if, warning: below the default on a multi-cluster setup
+history.standbyTaskMissingEventsDiscardDelay:
+  - value: 5m
+# only_if, warning: Cassandra
+history.enableBestEffortDeleteTasksOnWorkflowUpdate:
+  - value: true

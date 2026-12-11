@@ -1,0 +1,47 @@
+# MIXED test data: safe and unsafe entries together, often for the same dynamic config.
+# The expected results are listed in check_test.go (TestTestdataFiles).
+
+# Safe global value, unsafe value for one namespace -> 1 finding (namespace=payments)
+history.workflowIdReuseMinimalInterval:
+  - value: 1s
+  - constraints:
+      namespace: payments
+    value: 0s
+# Unsafe global value, safe value for one task queue -> 1 finding (no constraints)
+matching.updateAckInterval:
+  - value: 0s
+  - constraints:
+      taskQueueName: orders-tq
+    value: 1m
+# Safe and unsafe per-namespace limits against the same shared limit -> 1 finding (namespace=batch)
+frontend.namespaceRPS:
+  - value: 1800
+  - constraints:
+      namespace: batch
+    value: 3000
+frontend.rps:
+  - value: 3000
+# Per-pod 0 for matching (no service-wide limit -> finding), per-pod 0 for frontend (service-wide
+# limit set -> fine)
+matching.persistenceMaxQPS:
+  - value: 0
+frontend.persistenceMaxQPS:
+  - value: 0
+frontend.persistenceGlobalMaxQPS:
+  - value: 6000
+# Warning band of the archival limit -> 1 warning
+history.archivalBackendMaxRPS:
+  - value: 1
+# A value the server cannot read (it uses the default) -> nothing; raised for one namespace -> 1 finding
+limit.historySize.error:
+  - value: 50MiB-is-not-a-number
+  - constraints:
+      namespace: batch
+    value: 104857600
+# Release-specific: only reported on releases where the setting exists
+# (v1.30.0+ warning; v1.32.0+ finding)
+history.enableBestEffortDeleteTasksOnWorkflowUpdate:
+  - value: true
+matching.partitionScaler:
+  - value:
+      backlogcap: 10

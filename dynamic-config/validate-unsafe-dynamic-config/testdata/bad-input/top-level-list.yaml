@@ -1,0 +1,3 @@
+# A list at the top instead of a map of dynamic configs.
+- history.TaskDLQEnabled
+- matching.updateAckInterval

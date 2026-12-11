@@ -1,0 +1,526 @@
+# Rules for validate-unsafe-dynamic-config. Built into the tool at compile time (go:embed).
+# One entry per row of the "Dynamic configs never to change" tables:
+#   playbooks/production-baseline-dynamic-config.md#5-dynamic-configs-never-to-change
+# Facts only. The reasons stay in the playbook; `problem` is the row's "What happens" text.
+#
+# Fields:
+#   keys       dynamic config names, as the server registers them (matched case-insensitively)
+#   kind       forbidden-value | changed-from-default | equal-to-other | below | above
+#   type       bool | int | float | duration | string | map  (values are converted the way the server does)
+#   field      for a structured (map) value: the field the rule reads, matched case-insensitively
+#              like the server does (mapstructure, strings.EqualFold)
+#   forbidden  the value that is never set (forbidden-value)
+#   unless_set no finding while this other key is set above its zero value (same constraint or global)
+#   other      equal-to-other: the shared limit the key is compared with
+#   below      below: fires when the value is under this number
+#   above      above: fires when the value is over this number
+#   warn_below below: a warning (not a finding) when the value is under this number but not under
+#              `below`, because whether it breaks depends on facts outside the file
+#   context    the outside fact the warning asks the reader to confirm
+#   only_if    the rule breaks a cluster only when this outside fact holds, and the file cannot show
+#              it, so every hit of the rule is a warning that asks the reader to confirm the fact
+#   defaults   the server default of each key on the releases listed (checked in source). equal-to-other
+#              uses it when the file does not set that key; changed-from-default fires when the file sets
+#              any other value
+#
+# equal-to-other fires when the per-namespace value and the shared value are equal, both above 0,
+# and the file sets at least one of the two. A value the file does not set is taken from `defaults`.
+#   releases   first and last minor release the keys exist in; "1.26-" = every supported release
+#   problem    one line, copied from the playbook row
+#   why        playbook anchor that explains the rule
+
+# The minor releases that have a baseline file in ../baseline/. A test keeps this in step with
+# that directory: add a baseline file, then move `to`.
+supported:
+  from: "1.26"
+  to: "1.32"
+
+rules:
+  # Checked in source at v1.26.0, v1.29.0, v1.32.3: namespace bool setting, default true.
+  - keys: [worker.enableNamespaceBatcher]
+    kind: forbidden-value
+    type: bool
+    forbidden: false
+    releases: "1.26-"
+    problem: Batch operations are accepted but never run
+    why: production-baseline-dynamic-config.md#41-server-features
+
+  # Checked in source at v1.26.0, v1.29.0, v1.32.3: namespace bool setting, default true.
+  - keys: [history.enableParentClosePolicy]
+    kind: forbidden-value
+    type: bool
+    forbidden: false
+    releases: "1.26-"
+    problem: Child workflows no longer follow their parent close policy
+    why: production-baseline-dynamic-config.md#41-server-features
+
+  # Checked in source at v1.26.0, v1.29.0, v1.32.3: namespace duration setting, default 1s.
+  - keys: [history.workflowIdReuseMinimalInterval]
+    kind: forbidden-value
+    type: duration
+    forbidden: 0s
+    releases: "1.26-"
+    problem: A workflow that continues-as-new or retries in a loop starts new runs with no pause
+    why: production-baseline-dynamic-config.md#rec-workflow-id-reuse-interval
+
+  # "A per-pod persistence limit, such as history.persistenceMaxQPS": set to 0.
+  # Expanded to the four services. Checked in source at v1.26.0 and v1.32.3: all four are int
+  # settings (defaults 9000 / 3000 / 2000 / 500), each with a service-wide twin defaulting to 0;
+  # frontend, matching and worker build their limits with service.NewPersistenceRateLimitingParams,
+  # history with the same PersistenceRateLimitingParams struct.
+  - keys: [history.persistenceMaxQPS]
+    kind: forbidden-value
+    type: int
+    forbidden: 0
+    unless_set: history.persistenceGlobalMaxQPS
+    releases: "1.26-"
+    problem: A running pod refuses every persistence operation; a pod that starts with 0 has no persistence limit at all
+    why: production-baseline-dynamic-config.md#rec-persistence-limits
+
+  - keys: [matching.persistenceMaxQPS]
+    kind: forbidden-value
+    type: int
+    forbidden: 0
+    unless_set: matching.persistenceGlobalMaxQPS
+    releases: "1.26-"
+    problem: A running pod refuses every persistence operation; a pod that starts with 0 has no persistence limit at all
+    why: production-baseline-dynamic-config.md#rec-persistence-limits
+
+  - keys: [frontend.persistenceMaxQPS]
+    kind: forbidden-value
+    type: int
+    forbidden: 0
+    unless_set: frontend.persistenceGlobalMaxQPS
+    releases: "1.26-"
+    problem: A running pod refuses every persistence operation; a pod that starts with 0 has no persistence limit at all
+    why: production-baseline-dynamic-config.md#rec-persistence-limits
+
+  - keys: [worker.persistenceMaxQPS]
+    kind: forbidden-value
+    type: int
+    forbidden: 0
+    unless_set: worker.persistenceGlobalMaxQPS
+    releases: "1.26-"
+    problem: A running pod refuses every persistence operation; a pod that starts with 0 has no persistence limit at all
+    why: production-baseline-dynamic-config.md#rec-persistence-limits
+
+  # "A per-namespace limit, such as frontend.namespaceRPS": set to the same value as its shared limit.
+  # Expanded to every per-namespace limit that has a shared limit (14 pairs). Checked in source at
+  # v1.26.0 and v1.32.3 (frontend.rps, frontend.namespaceRPS, history.rps, matching.rps also at every
+  # minor in between): types and defaults below; history.namespaceRPS and matching.namespaceRPS exist
+  # from v1.32.0. Left out on purpose, because they have no shared limit to equal:
+  # frontend.namespaceRPS.visibility, frontend.globalNamespaceRPS.visibility,
+  # frontend.namespaceRPS.namespaceReplicationInducingAPIs (and its global twin),
+  # frontend.namespaceCount, frontend.globalNamespaceCount, history.persistencePerShardNamespaceMaxQPS.
+  - keys: [frontend.namespaceRPS]
+    kind: equal-to-other
+    type: int
+    other: frontend.rps
+    defaults: {frontend.namespaceRPS: 2400, frontend.rps: 2400}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [frontend.globalNamespaceRPS]
+    kind: equal-to-other
+    type: int
+    other: frontend.globalRPS
+    defaults: {frontend.globalNamespaceRPS: 0, frontend.globalRPS: 0}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [history.namespaceRPS]
+    kind: equal-to-other
+    type: int
+    other: history.rps
+    defaults: {history.namespaceRPS: 0, history.rps: 3000}
+    releases: "1.32-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [matching.namespaceRPS]
+    kind: equal-to-other
+    type: int
+    other: matching.rps
+    defaults: {matching.namespaceRPS: 0, matching.rps: 1200}
+    releases: "1.32-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [history.persistenceNamespaceMaxQPS]
+    kind: equal-to-other
+    type: int
+    other: history.persistenceMaxQPS
+    defaults: {history.persistenceNamespaceMaxQPS: 0, history.persistenceMaxQPS: 9000}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [matching.persistenceNamespaceMaxQPS]
+    kind: equal-to-other
+    type: int
+    other: matching.persistenceMaxQPS
+    defaults: {matching.persistenceNamespaceMaxQPS: 0, matching.persistenceMaxQPS: 3000}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [frontend.persistenceNamespaceMaxQPS]
+    kind: equal-to-other
+    type: int
+    other: frontend.persistenceMaxQPS
+    defaults: {frontend.persistenceNamespaceMaxQPS: 0, frontend.persistenceMaxQPS: 2000}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [worker.persistenceNamespaceMaxQPS]
+    kind: equal-to-other
+    type: int
+    other: worker.persistenceMaxQPS
+    defaults: {worker.persistenceNamespaceMaxQPS: 0, worker.persistenceMaxQPS: 500}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [history.persistenceGlobalNamespaceMaxQPS]
+    kind: equal-to-other
+    type: int
+    other: history.persistenceGlobalMaxQPS
+    defaults: {history.persistenceGlobalNamespaceMaxQPS: 0, history.persistenceGlobalMaxQPS: 0}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [matching.persistenceGlobalNamespaceMaxQPS]
+    kind: equal-to-other
+    type: int
+    other: matching.persistenceGlobalMaxQPS
+    defaults: {matching.persistenceGlobalNamespaceMaxQPS: 0, matching.persistenceGlobalMaxQPS: 0}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [frontend.persistenceGlobalNamespaceMaxQPS]
+    kind: equal-to-other
+    type: int
+    other: frontend.persistenceGlobalMaxQPS
+    defaults: {frontend.persistenceGlobalNamespaceMaxQPS: 0, frontend.persistenceGlobalMaxQPS: 0}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [worker.persistenceGlobalNamespaceMaxQPS]
+    kind: equal-to-other
+    type: int
+    other: worker.persistenceGlobalMaxQPS
+    defaults: {worker.persistenceGlobalNamespaceMaxQPS: 0, worker.persistenceGlobalMaxQPS: 0}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [history.taskSchedulerNamespaceMaxQPS]
+    kind: equal-to-other
+    type: int
+    other: history.taskSchedulerMaxQPS
+    defaults: {history.taskSchedulerNamespaceMaxQPS: 0, history.taskSchedulerMaxQPS: 0}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  - keys: [history.taskSchedulerGlobalNamespaceMaxQPS]
+    kind: equal-to-other
+    type: int
+    other: history.taskSchedulerGlobalMaxQPS
+    defaults: {history.taskSchedulerGlobalNamespaceMaxQPS: 0, history.taskSchedulerGlobalMaxQPS: 0}
+    releases: "1.26-"
+    problem: The per-namespace limit protects no namespace, because one namespace can still use the whole shared limit
+    why: production-baseline-dynamic-config.md#rec-per-namespace-limits
+
+  # history.archivalBackendMaxRPS: set to 0, or below 2 while history and visibility archival are
+  # both on. Checked in source at v1.26.0, v1.29.0, v1.32.3: global float setting, default 10000.
+  # Which archival types are on is static config and namespace config, not in the dynamic config
+  # file, so values from 1 up to (not including) 2 are a warning that asks the reader to confirm.
+  # Mechanism taken from the baseline playbook (rec-archival-limit), already source-verified.
+  - keys: [history.archivalBackendMaxRPS]
+    kind: below
+    type: float
+    below: 1
+    warn_below: 2
+    context: history archival and visibility archival are both turned on
+    defaults: {history.archivalBackendMaxRPS: 10000}
+    releases: "1.26-"
+    problem: The history service refuses every archive request, and archival stops completely
+    why: production-baseline-dynamic-config.md#rec-archival-limit
+
+  # "The background work dynamic configs, such as system.clusterMetadataRefreshInterval": set to 0.
+  # Expanded to the keys of the baseline playbook's section 4.3 table. matching.updateAckInterval
+  # is in that table too, but has its own row in section 5 and its own rule, so it is not repeated
+  # here. Checked in source at v1.26.0, v1.27.0, v1.28.0, v1.29.0, v1.30.0, v1.30.2, v1.31.0,
+  # v1.32.3: every key is a duration setting (backlogMetricsEmitInterval per task queue, the rest
+  # global). Release ranges below are where each key first appears.
+  - keys:
+      - history.timerProcessorMaxPollInterval
+      - history.archivalProcessorMaxPollInterval
+      - history.transferProcessorMaxPollInterval
+      - history.visibilityProcessorMaxPollInterval
+      - history.outboundProcessorMaxPollInterval
+      - history.shardUpdateMinInterval
+      - history.timerProcessorUpdateAckInterval
+      - history.transferProcessorUpdateAckInterval
+      - history.visibilityProcessorUpdateAckInterval
+      - history.archivalProcessorUpdateAckInterval
+      - history.outboundProcessorUpdateAckInterval
+      - system.namespaceCacheRefreshInterval
+    kind: forbidden-value
+    type: duration
+    forbidden: 0s
+    releases: "1.26-"
+    problem: The background work runs far more often, or without any pause
+    why: production-baseline-dynamic-config.md#rec-background-never-zero
+
+  - keys: [system.clusterMetadataRefreshInterval]
+    kind: forbidden-value
+    type: duration
+    forbidden: 0s
+    releases: "1.26-"
+    problem: No pod of the cluster can start
+    why: production-baseline-dynamic-config.md#rec-background-never-zero
+
+  # Not in v1.26.0; first in v1.26.2 (also in v1.27.0 and later).
+  - keys: [matching.getUserDataRefresh, matching.nexusEndpointsRefreshInterval]
+    kind: forbidden-value
+    type: duration
+    forbidden: 0s
+    releases: "1.26.2-"
+    problem: The background work runs far more often, or without any pause
+    why: production-baseline-dynamic-config.md#rec-background-never-zero
+
+  # Not in v1.30.0; first in v1.30.2.
+  - keys: [matching.backlogMetricsEmitInterval]
+    kind: forbidden-value
+    type: duration
+    forbidden: 0s
+    releases: "1.30.2-"
+    problem: The background work runs far more often, or without any pause
+    why: production-baseline-dynamic-config.md#rec-background-never-zero
+
+  # "The BacklogCap field of matching.partitionScaler": set above 0.
+  # Checked in source at v1.31.0 (absent), v1.32.0 and v1.32.3: task-queue setting, structured value
+  # SimplePartitionScalerSettings, default empty (BacklogCap 0). Fields are decoded with mapstructure
+  # v1.5.0, which matches names with strings.EqualFold, so "backlogCap" and "BacklogCap" both count.
+  - keys: [matching.partitionScaler]
+    kind: above
+    type: map
+    field: BacklogCap
+    above: 0
+    releases: "1.32-"
+    problem: Tasks can wait while SDK workers sit idle
+    why: production-baseline-dynamic-config.md#rec-partition-scaler-settings
+
+  # "The workflow size and count limits": change from the default.
+  # Checked in source at v1.26.0, v1.27.0, v1.29.0, v1.30.0, v1.31.0, v1.32.0, v1.32.3: same defaults on
+  # every release. All namespace int settings except limit.mutableStateSize.error (global).
+  - keys:
+      - limit.blobSize.error
+      - limit.memoSize.error
+      - limit.historySize.error
+      - limit.historyCount.error
+      - limit.mutableStateSize.error
+      - limit.numPendingActivities.error
+      - limit.numPendingChildExecutions.error
+      - limit.numPendingSignals.error
+      - limit.numPendingCancelRequests.error
+      - history.maximumSignalsPerExecution
+      - history.maxInFlightUpdates
+      - history.maxTotalUpdates
+    kind: changed-from-default
+    type: int
+    defaults:
+      limit.blobSize.error: 2097152               # 2 MiB
+      limit.memoSize.error: 2097152               # 2 MiB
+      limit.historySize.error: 52428800           # 50 MiB
+      limit.historyCount.error: 51200
+      limit.mutableStateSize.error: 8388608       # 8 MiB
+      limit.numPendingActivities.error: 2000
+      limit.numPendingChildExecutions.error: 2000
+      limit.numPendingSignals.error: 2000
+      limit.numPendingCancelRequests.error: 2000
+      history.maximumSignalsPerExecution: 10000
+      history.maxInFlightUpdates: 10
+      history.maxTotalUpdates: 2000
+    releases: "1.26-"
+    problem: A higher limit only lets a workflow grow further. The workflow code needs a fix instead
+    why: production-baseline-dynamic-config.md#rec-keep-workflow-limit-defaults
+
+  # Not in v1.26.0; first in v1.27.0 (also in v1.28.0 and later). Namespace int setting.
+  - keys: [history.maxInFlightUpdatePayloads]
+    kind: changed-from-default
+    type: int
+    defaults:
+      history.maxInFlightUpdatePayloads: 20971520 # 20 MiB
+    releases: "1.27-"
+    problem: A higher limit only lets a workflow grow further. The workflow code needs a fix instead
+    why: production-baseline-dynamic-config.md#rec-keep-workflow-limit-defaults
+
+  # Their warning and continue-as-new values. Same releases checked, same defaults on every release.
+  # All namespace int settings except limit.mutableStateSize.warn (global).
+  - keys:
+      - limit.blobSize.warn
+      - limit.memoSize.warn
+      - limit.historySize.warn
+      - limit.historyCount.warn
+      - limit.mutableStateSize.warn
+      - limit.historySize.suggestContinueAsNew
+      - limit.historyCount.suggestContinueAsNew
+    kind: changed-from-default
+    type: int
+    defaults:
+      limit.blobSize.warn: 524288                 # 512 KiB
+      limit.memoSize.warn: 2048                   # 2 KiB
+      limit.historySize.warn: 10485760            # 10 MiB
+      limit.historyCount.warn: 10240
+      limit.mutableStateSize.warn: 1048576        # 1 MiB
+      limit.historySize.suggestContinueAsNew: 4194304   # 4 MiB
+      limit.historyCount.suggestContinueAsNew: 4096
+    releases: "1.26-"
+    problem: A higher limit only lets a workflow grow further. The workflow code needs a fix instead
+    why: production-baseline-dynamic-config.md#rec-keep-warning-and-continue-as-new-defaults
+
+  # Not in v1.26.0; first in v1.27.0 (also in v1.28.0 and later). Namespace float setting.
+  - keys: [history.maxTotalUpdates.suggestContinueAsNewThreshold]
+    kind: changed-from-default
+    type: float
+    defaults:
+      history.maxTotalUpdates.suggestContinueAsNewThreshold: 0.9
+    releases: "1.27-"
+    problem: A higher limit only lets a workflow grow further. The workflow code needs a fix instead
+    why: production-baseline-dynamic-config.md#rec-keep-warning-and-continue-as-new-defaults
+
+  # ---- Second table: "Dynamic configs never to change that other playbooks cover" ----
+
+  # Multi-cluster row: "Lower from the default on a multi-cluster setup". Whether the cluster
+  # replicates is static config and namespace config, not in the file, so hits are warnings.
+  # Checked in source at v1.26.0, v1.26.2, v1.27.0, v1.28.0, v1.29.0, v1.30.0, v1.31.0, v1.32.0,
+  # v1.32.3: task-type duration setting, default 15m, on every release.
+  - keys: [history.standbyTaskMissingEventsDiscardDelay]
+    kind: below
+    type: duration
+    below: 15m
+    only_if: the cluster replicates namespaces to or from another cluster
+    releases: "1.26-"
+    problem: Workflows become more likely to get stuck after a handover
+    why: production-baseline-dynamic-config.md#rec-multi-cluster-keep-defaults
+
+  # Same releases checked: not in v1.29.0 and earlier; first in v1.30.0. Global settings,
+  # defaults 80 and 10m.
+  - keys: [history.ReplicationExecutableTaskErrorRetryMaxAttempts]
+    kind: below
+    type: int
+    below: 80
+    only_if: the cluster replicates namespaces to or from another cluster
+    releases: "1.30-"
+    problem: Workflows become more likely to get stuck after a handover
+    why: production-baseline-dynamic-config.md#rec-multi-cluster-keep-defaults
+
+  - keys: [history.ReplicationExecutableTaskErrorRetryExpiration]
+    kind: below
+    type: duration
+    below: 10m
+    only_if: the cluster replicates namespaces to or from another cluster
+    releases: "1.30-"
+    problem: Workflows become more likely to get stuck after a handover
+    why: production-baseline-dynamic-config.md#rec-multi-cluster-keep-defaults
+
+  # Same releases checked: namespace bool setting, default true, on every release.
+  - keys: [system.enableNamespaceNotActiveAutoForwarding]
+    kind: forbidden-value
+    type: bool
+    forbidden: false
+    only_if: the cluster replicates namespaces to or from another cluster
+    releases: "1.26-"
+    problem: Requests stop reaching the active cluster
+    why: production-baseline-dynamic-config.md#rec-multi-cluster-keep-defaults
+
+  # Same releases checked for every rule below. Global bool setting, default true.
+  - keys: [history.TaskDLQEnabled]
+    kind: forbidden-value
+    type: bool
+    forbidden: false
+    releases: "1.26-"
+    problem: A history task that keeps failing is retried with no end, and one that fails with an error the server cannot recover from is dropped
+    why: visibility-archival-tasks-dlq.md#2-how-visibility-and-archival-tasks-reach-the-dlq
+
+  # Namespace bool setting, default false.
+  - keys: [history.visibilityProcessorEnableCloseWorkflowCleanup]
+    kind: forbidden-value
+    type: bool
+    forbidden: true
+    releases: "1.26-"
+    problem: Closed workflows lose their memo and search attributes in the primary persistence store, and turning it off does not bring them back
+    why: visibility-archival-tasks-dlq.md#6-close-workflow-cleanup-turned-on
+
+  # Namespace float setting, default 10000; task-queue float setting, default 1000.
+  - keys:
+      - admin.matchingNamespaceToPartitionDispatchRate
+      - admin.matchingNamespaceTaskqueueToPartitionDispatchRate
+    kind: forbidden-value
+    type: float
+    forbidden: 0
+    releases: "1.26-"
+    problem: SDK workers stop receiving tasks from every task queue the dynamic config covers
+    why: change-task-queue-partitions.md#where-a-task-queues-dispatch-rate-limit-comes-from
+
+  # Task-queue duration setting with constrained defaults: 5m for the per-namespace worker task
+  # queue, 1m for everything else. 0s is forbidden under any constraint.
+  - keys: [matching.updateAckInterval]
+    kind: forbidden-value
+    type: duration
+    forbidden: 0s
+    releases: "1.26-"
+    problem: Every loaded task queue partition reads or writes its task queue record with no pause. From v1.31.0, with matching.enableFairness on, the matching service crashes
+    why: idle-cluster-resource-utilization.md#33-settings-for-service-instance-and-cluster-wide-database-calls-at-rest
+
+  # Global bool settings, default true.
+  - keys:
+      - system.persistenceHealthSignalMetricsEnabled
+      - system.persistenceHealthSignalAggregationEnabled
+    kind: forbidden-value
+    type: bool
+    forbidden: false
+    releases: "1.26-"
+    problem: Adaptive backoff can never slow down history persistence operations, and the persistence checks of the history deep health check always pass
+    why: history-persistence-qps-limits.md#73-adaptive-backoff
+
+  # Global duration setting, default 5s.
+  - keys: [history.taskSchedulerRateLimiterStartupDelay]
+    kind: changed-from-default
+    type: duration
+    defaults: {history.taskSchedulerRateLimiterStartupDelay: 5s}
+    releases: "1.26-"
+    problem: The history task scheduler limits apply sooner or later after the history service loads a shard
+    why: history-task-processing-tuning.md#41-what-each-setting-controls
+
+  # Global duration settings. history.shardIOTimeout is 5s * debug.TimeoutMultiplier, and the
+  # multiplier is 1 in a release build (100 only with the debug build tag). system.deadlock.Interval 60s.
+  - keys: [history.shardIOTimeout, system.deadlock.Interval]
+    kind: changed-from-default
+    type: duration
+    defaults:
+      history.shardIOTimeout: 5s
+      system.deadlock.Interval: 60s
+    releases: "1.26-"
+    problem: A lower history.shardIOTimeout makes shard loads and updates fail when the persistence store is slow. A lower system.deadlock.Interval runs the deadlock check on every shard more often
+    why: shard-io-concurrency.md#6-every-setting-named-in-this-playbook
+
+  # Not in v1.29.0 and earlier; first in v1.30.0. Global bool setting, default false. The server's
+  # own description warns of Cassandra tombstones. Persistence type is static config, so hits are warnings.
+  - keys: [history.enableBestEffortDeleteTasksOnWorkflowUpdate]
+    kind: forbidden-value
+    type: bool
+    forbidden: true
+    only_if: the cluster uses Cassandra persistence
+    releases: "1.30-"
+    problem: Can create a large number of Cassandra tombstones and slow down the persistence store
+    why: production-baseline-dynamic-config.md#5-dynamic-configs-never-to-change
