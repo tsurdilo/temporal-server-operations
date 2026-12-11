@@ -3,6 +3,7 @@
 tmp/
 CLAUDE.md
 playbooks/AUTHORING.md
+playbooks/NEW-SESSION-PROMPT.md
 investigations/
 HANDOVER_*
 scripts/
