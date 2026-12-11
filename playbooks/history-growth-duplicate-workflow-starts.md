@@ -251,6 +251,14 @@ Temporal has server settings that slow down rapid repeat starts of the same work
 
 **The older throttle — `history.enableWorkflowIdReuseStartTimeValidation`** (off by default; when on, it applies `history.workflowIdReuseMinimalInterval`, default 1 second). It rejects a repeat start that comes too soon after the last one — but only *after* the history is already written, so it does not prevent the leftover. Worse, the rejection is an error that clients automatically retry, and each retry writes history again — so turning it on for a hot id can leave **more** leftover history, not less.
 
+**The older throttle in the recommended production dynamic config.** The
+[Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) playbook turns
+`history.enableWorkflowIdReuseStartTimeValidation` on for every namespace, for load protection. To
+keep the leftover history from refused starts small, the baseline files also lower
+`worker.historyScannerDataMinAge` to `1h`. The history scavenger then removes the leftover history at
+its next run, about every 12 hours, instead of after 60 days
+([Workflow ID reuse throttling](./production-baseline-dynamic-config.md#39-workflow-id-reuse-throttling)).
+
 **The newer setting — `history.businessIDReuseRate`** (from 1.32.0). This is intended as the successor to the older throttle, and unlike it, the check runs *before* the history is written — so in principle it would leave less behind. **But per the Temporal server team, its implementation is not finalized in 1.32 — don't rely on it yet.** Treat it as not-ready for now, and use the app-side prevention above.
 
 **Either way, you can't detect this from the error metrics.** The rejected-start metric ([1.1](#11-confirm-the-rate-of-rejected-duplicate-starts)) does not catch these — a terminate restart *succeeds* with no error at all, and a throttled one shows up only as a generic **"resource exhausted"** error, which mixes together causes that leave history behind with ones that don't (plain frontend or persistence rate limits reject *before* the write, so they leave nothing). Don't diagnose this from error counts — watch the leftover history itself with the scavenger and database checks, [1.2](#12-confirm-the-scavenger-is-falling-behind) and [1.3](#13-confirm-the-leftover-history-in-the-database).
@@ -262,4 +270,4 @@ Temporal has server settings that slow down rapid repeat starts of the same work
 ## Related
 
 - **[XDC Standby Database Growth on SQL](./xdc-standby-database-growth-sql.md)** — for a **standby** cluster that has grown larger than its active. That covers the other ways history is left behind (deletes that fail under database stress, deletes never replicated to the standby, rows deleted by hand) and the SQL steps to detect and clear them.
-- **History Scavenger errors alert** — the optional `temporal-alert-085` (History Scavenger Errors) applies here too; see the [alert index](../observability/alerts/server/alerts-index.md#alert-85--history-scavenger-errors).
+- **History Scavenger errors alert.** The optional `temporal-alert-090` (History Scavenger Errors) applies here too. See [Alert 90 — History Scavenger Errors](../observability/alerts/server/alerts-index.md#alert-90--history-scavenger-errors) in the alert index.

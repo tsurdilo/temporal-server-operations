@@ -673,6 +673,11 @@ namespace is then undeletable until the name comes off the list again.
 > playbook that stops a mistaken deletion before it starts, rather than explaining the damage
 > afterwards. The setting is dynamic config, so it can be changed without a restart — which
 > also means a deliberate deletion only needs the name taken out of the list first.
+>
+> The baseline files of the [Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md)
+> playbook, from v1.27, carry `worker.protectedNamespaces` as a commented-out entry for you to fill
+> in with your production namespaces
+> ([recommendation for `worker.protectedNamespaces`](./production-baseline-dynamic-config.md#rec-protect-production-namespaces)).
 
 **Passing all four checks is the last moment at which the namespace is still untouched.**
 The rest of the deletion runs asynchronously, after the OK response has already gone back to

@@ -321,13 +321,15 @@ are wired, not measured.*
   namespace below the others, and set at the pod's value it holds nobody below anybody. So you have
   taken on the double-raise cost **and** got none of the benefit you set it for.
 
-**What to do instead.** One of these two:
+**What to do instead.** Set `history.persistenceNamespaceMaxQPS` below `history.persistenceMaxQPS`.
+Only then does the namespace limit hold a busy namespace below the pod limit:
 
-- **Leave `history.persistenceNamespaceMaxQPS` at `0`.** It then follows the pod limit on its own,
-  and you have a single number to tune. This is the right choice unless you specifically want one
-  namespace held below the rest. See [what each setting does at `0`](#26-what-each-setting-does-when-set-to-0).
-- **Set it genuinely lower than the effective per-pod rate.** That is the only way it caps a noisy
-  namespace instead of duplicating a ceiling you already have.
+- **Start at 75% of `history.persistenceMaxQPS`.** Raise or lower the share to match how much of
+  the pod limit your busiest namespace needs. The baseline files set 75% too, `6750` against
+  `9000` ([recommendation for per-namespace limits](./production-baseline-dynamic-config.md#rec-per-namespace-limits)).
+- **With a single namespace, leaving `history.persistenceNamespaceMaxQPS` at `0` also works.** The
+  namespace limit then follows the pod limit on its own, and you have one number to tune. See
+  [what each setting does at `0`](#26-what-each-setting-does-when-set-to-0).
 
 ### 2.5 A global limit replaces the per-pod one
 

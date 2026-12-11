@@ -2245,7 +2245,7 @@ defaults that differ between server releases.
 | History | `history.archivalProcessorUpdateAckInterval` | How often each history shard records which archival tasks are done, and deletes them | `30s` |
 | History | `history.outboundProcessorUpdateAckInterval` | How often each history shard records which outbound tasks are done, and deletes them | `30s` |
 | Matching | `matching.getUserDataRefresh` | How often the matching service reads the settings of each task queue | `5m` |
-| Matching | `matching.updateAckInterval` | How often each loaded task queue partition writes its state to the database | `1m` |
+| Matching | `matching.updateAckInterval` | How often each loaded task queue partition writes its state to the database | `1m`, and `5m` for the task queue of the per-namespace worker. Every baseline file sets `1m` with no task queue named, which leaves the `5m` in place |
 | Matching | `matching.nexusEndpointsRefreshInterval` | How often one matching pod reads the list of Nexus endpoints from the database | `10s` |
 | Matching | `matching.backlogMetricsEmitInterval` (v1.30.2 and later) | How often the matching service reports the backlog of each task queue partition to metrics | `1m` |
 | Every service | `system.namespaceCacheRefreshInterval` | How often every pod reads the list of namespaces from the database | `2s` |

@@ -551,3 +551,11 @@ lists every setting this playbook names, and which of them to change.
 | `history.shardIOTimeout` | `5s` | **Read it, leave it.** Bounds the shard's own database calls — loading its metadata, writing its progress and renewing its ownership. It does not limit the IO slot wait. |
 | `system.deadlock.Interval` | `1m` | **Leave it.** How often the deadlock check runs, and so how often **Shard IO Deadlock Check Latency** gets a new value. |
 | `maxConns` (SQL section of the persistence config file) | not set — no limit | **Belongs to your persistence config**, not dynamic config. Sets each history pod's connection pool size, which [Step 3](#23-step-3--find-the-highest-value-the-connection-pool-can-support) divides by shards per pod. Left unset, the pool has no limit and **Max Safe shardIOConcurrency Per Pod  (pool_size ÷ shards_per_pod)** reads 0. |
+
+The [Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) playbook does not
+set `history.shardIOConcurrency`.
+[Section 2](#2-deciding-whether-to-raise-historyshardioconcurrency) of this playbook shows how to
+decide whether to raise `history.shardIOConcurrency` on your cluster. The baseline playbook lists
+`history.shardIOTimeout` and `system.deadlock.Interval` among the dynamic configs never to change
+from the default
+([Dynamic configs never to change](./production-baseline-dynamic-config.md#5-dynamic-configs-never-to-change)).

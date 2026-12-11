@@ -951,6 +951,11 @@ attempts buys roughly 20 hours. Put it back to `70` once the store is healthy â€
 permanently high value means genuinely broken tasks retry for a day instead of
 being set aside where you can see them.
 
+The [Production Dynamic Config â€” Baseline](./production-baseline-dynamic-config.md) playbook lists
+`history.TaskDLQUnexpectedErrorAttempts` with the other dynamic configs that are only for a
+specific problem, each with the default to put back
+([Troubleshooting](./production-baseline-dynamic-config.md#49-troubleshooting)).
+
 The alternative is to stop writing to the broken store entirely. That is
 [section 7](#7-moving-reads-and-writes-between-stores), and it trades the same
 records away deliberately instead of by timeout.

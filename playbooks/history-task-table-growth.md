@@ -2771,10 +2771,22 @@ decides how often they get a turn.
 | `history.persistenceNamespaceMaxQPS` | **0** — falls back to the per-pod limit | [3.1](#31-two-different-limits-refuse-a-task-at-two-different-moments), [11.3](#113-why-a-throttled-namespace-stops-the-re-read-making-progress) |
 | `history.timerProcessorSchedulerActiveRoundRobinWeights` | **High 10, Low 9, Preemptable 1** | [5.1](#51-the-three-priority-classes-and-what-lands-in-each) |
 
-**The scheduler and persistence namespace limits both default to off**, so on a cluster where
-neither was ever set, neither is what is holding a namespace back — the priority weighting is. **[History Task Processing](history-task-processing-tuning.md)**
-covers the scheduler side and **[History Persistence QPS Limits](history-persistence-qps-limits.md)**
-the persistence side, both on how to size a limit rather than just raise it.
+**On a cluster where no namespace limit was ever set, no namespace limit holds a namespace's tasks
+back.** The priority weighting decides how often the tasks of a namespace get a turn. Neither
+kind of namespace limit holds anything back by default:
+
+- **The scheduler namespace limits hold nothing back by default.** They apply only while
+  `history.taskSchedulerEnableRateLimiter` is `true` (default `false`) and
+  `history.taskSchedulerEnableRateLimiterShadowMode` is `false` (default `true`).
+- **`history.persistenceNamespaceMaxQPS` at `0` follows the per-pod limit.** One namespace can then
+  use the whole per-pod limit.
+
+**[History Task Processing](history-task-processing-tuning.md)** covers the scheduler side and
+**[History Persistence QPS Limits](history-persistence-qps-limits.md)** the persistence side, both on
+how to size a limit rather than just raise the limit. The
+[Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) playbook sets both
+kinds of namespace limit, and keeps the scheduler limits in shadow mode until you have sized them
+([History task processing limits](./production-baseline-dynamic-config.md#35-history-task-processing-limits)).
 
 ### 13.3 What a pod is allowed to ask of the database
 

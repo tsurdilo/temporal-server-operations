@@ -129,12 +129,13 @@ history.persistenceGlobalNamespaceMaxQPS:
   - value: 20250
 
 # Persistence operations per second one namespace may send on one history pod.
-# Default 0 (off). Restart: no. Example: 75% of history.persistenceMaxQPS.
+# Default 0 = falls back to the per-pod limit. Restart: no.
+# Example: 75% of history.persistenceMaxQPS.
 history.persistenceNamespaceMaxQPS:
   - value: 6750
 
 # Persistence operations per second one namespace may send on one shard.
-# Default 0 (off). Restart: no.
+# Default 0 = falls back to the per-pod limit. Restart: no.
 history.persistencePerShardNamespaceMaxQPS:
   - value: 500
 
@@ -172,8 +173,8 @@ history.persistenceDynamicRateLimitingParams:
 # playbooks/production-baseline-dynamic-config.md#34-persistence-limits
 # -------------------------------------------------------------------------------------
 
-# Matching: default 3000 per pod; service-wide, per-namespace and service-wide
-# per-namespace default 0 (off). Restart: no.
+# Matching: default 3000 per pod; per-namespace default 0 = falls back to the per-pod
+# limit; service-wide and service-wide per-namespace default 0 (off). Restart: no.
 matching.persistenceGlobalMaxQPS:
   - value: 9000
 matching.persistenceMaxQPS:
@@ -183,7 +184,8 @@ matching.persistenceGlobalNamespaceMaxQPS:
 matching.persistenceNamespaceMaxQPS:
   - value: 2250
 
-# Frontend: default 2000 per pod; the others default 0 (off). Restart: no.
+# Frontend: default 2000 per pod; per-namespace default 0 = falls back to the per-pod
+# limit; service-wide and service-wide per-namespace default 0 (off). Restart: no.
 # These also apply to the internal-frontend pods.
 frontend.persistenceGlobalMaxQPS:
   - value: 6000
@@ -195,7 +197,8 @@ frontend.persistenceNamespaceMaxQPS:
   - value: 1500
 
 # Worker service (Temporal's internal workers: scanners, cleanup, batch).
-# Default 500 per pod; the others default 0 (off). Restart: no.
+# Default 500 per pod; per-namespace default 0 = falls back to the per-pod limit;
+# service-wide and service-wide per-namespace default 0 (off). Restart: no.
 worker.persistenceGlobalMaxQPS:
   - value: 1000
 worker.persistenceMaxQPS:

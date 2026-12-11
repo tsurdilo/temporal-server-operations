@@ -1006,6 +1006,11 @@ the database reaching a limit during the wake-ups, tune the part they point to:*
   workflows have passed their next continue-as-new point, then reduce it while watching the same
   metrics.
 
+The [Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) playbook sets a
+starting value for each of these limits, per pod, service-wide and per namespace. The baseline
+playbook also explains how to size each limit for your cluster
+([Dynamic configs that set limits](./production-baseline-dynamic-config.md#3-dynamic-configs-that-set-limits)).
+
 **Why tuning the cluster's limits and the database's capacity helps.** How many wake-ups make a
 burst large depends on the cluster and its database
 ([section 3](#3-how-much-pressure-the-timer-firings-add)). Limits and capacity tuned for the

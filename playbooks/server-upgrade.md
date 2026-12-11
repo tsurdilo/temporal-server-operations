@@ -57,7 +57,7 @@ For multi-cluster setups: upgrade [passive clusters first, then active](#multi-c
   - [Confirm the Schema Updated](#confirm-the-schema-updated)
   - [Step 3: Roll Out the New Version](#step-3-roll-out-the-new-version)
     - [Pre-rollout dynamic config](#pre-rollout-dynamic-config)
-      - [How these settings interact](#how-these-settings-interact-during-a-history-rolling-restart)
+      - [How a history pod stops and starts during a rolling upgrade](#how-a-history-pod-stops-and-starts-during-a-rolling-upgrade)
     - [Kubernetes: RollingUpdate, not Recreate](#kubernetes-rollingupdate-not-recreate)
     - [Schema check at startup](#schema-check-at-startup)
     - [Do not change numHistoryShards](#do-not-change-numhistoryshards)
@@ -191,6 +191,19 @@ The steps below are recommendations, not requirements — a standard upgrade wor
 **Test the upgrade on a non-prod cluster first.** Run the whole procedure — schema migration, binary rollout, and a period of observation under load — before touching production. If you can, use a load-testing cluster and drive representative load through it, so version-specific regressions surface early.
 
 **Pick a low-traffic window.** The roll can introduce brief latency (see [Upgrades and Downtime](#upgrades-and-downtime)), so schedule it when your workload is quiet — steer clear of known peaks like a weekly spike or a seasonal event. The lower the load, the smaller the business impact if anything hiccups.
+
+**Build the dynamic config file for the new minor release.** Each minor release adds some dynamic
+configs, removes others, and changes the defaults of a few. The
+[Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) playbook covers the
+dynamic config side of the upgrade in
+[Keeping the baseline right across upgrades](./production-baseline-dynamic-config.md#7-keeping-the-baseline-right-across-upgrades):
+
+- **Building the new dynamic config file** from the baseline file of the new minor release.
+- **Checking the new dynamic config file** with the `temporal-server` binary of the new minor
+  release.
+- **Switching to the new dynamic config file** only after every pod runs the new minor release.
+  Keep your current dynamic config file while the server binary rolls out
+  ([recommendation for switching the dynamic config file](./production-baseline-dynamic-config.md#rec-switch-after-rollout)).
 
 ---
 
@@ -493,39 +506,57 @@ temporal operator cluster describe
 
 #### Pre-rollout dynamic config
 
-For a rolling upgrade, the setting that helps most is **aligned membership changes** on the history and matching services. It's a recommendation, not a requirement — both default to `0s`, and the upgrade works without them.
-
-When a history or matching pod restarts, the work it owns moves to other pods — shards for history, task-queue partitions for matching — and that movement is the main source of restart latency. The real cost isn't the move itself, it's the window in which different pods disagree about who owns what. Without alignment, an ownership change propagates through the membership ring, which takes on the order of `500–1000ms`; during that window pods can bounce a shard or partition back and forth. Aligning membership changes has all pods apply the change on a shared clock boundary instead, so they converge within a few milliseconds (clock skew plus scheduling latency) — shrinking that disagreement window to near zero and largely eliminating the bouncing. Coalescing several simultaneous restarts into fewer rebalances is a real but secondary benefit.
+For a rolling upgrade, two dynamic configs make history and matching pod restarts smoother. The
+[Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) playbook sets both
+in its baseline files, and explains them in
+[Cluster scaling and restarts](./production-baseline-dynamic-config.md#42-cluster-scaling-and-restarts).
+Both default to `0s`, and the upgrade works without them.
 
 ```yaml
-history.alignMembershipChange:
-  - value: 10s
+history.startupMembershipJoinDelay:
+  - value: 5s
 matching.alignMembershipChange:
   - value: 10s
 ```
 
-On matching this is a well-established latency win during restarts; on history it's expected to help the same way. `10s` is a reasonable starting point — reset both to `0s` after the rollout if you don't want them left on.
+Leave `history.alignMembershipChange` at `0s` while `history.persistenceGlobalMaxQPS` or
+`history.persistenceGlobalNamespaceMaxQPS` is set. Together they make the workflows on the shards of
+a restarted history pod fail for about 1 minute
+([recommendation for `history.alignMembershipChange`](./production-baseline-dynamic-config.md#rec-history-align-off)).
 
-**Caveat for the upgrade itself:** aligned changes only take effect once *every* running pod understands the setting. On the roll that first moves the fleet onto a version supporting it, the fleet is mixed, so it won't kick in until every pod is upgraded — and if you're coming from a version too old to have the setting at all, it does nothing on that hop. Turn it on, but expect the payoff on the *next* roll, not the one that introduces it.
+The baseline files keep both dynamic configs on after the upgrade, so every later rolling restart
+gets the same help. `matching.alignMembershipChange` exists in v1.24.0 and later, and works only
+once every matching pod runs v1.24.0 or later. A matching pod on an older release moves task queue
+partitions as soon as it notices another matching pod start or stop, without waiting for the clock.
+So on the upgrade that first brings the matching service onto v1.24.0,
+`matching.alignMembershipChange` helps only from the next rolling restart of the matching service.
 
-A couple of related settings you can leave alone:
+Three related dynamic configs can stay at their defaults:
 
-- **`shutdownDrainDuration` (history or matching) isn't needed once aligned changes are on** — on shutdown the pod takes the aligned-eviction path and the drain value is not used (see [How these settings interact](#how-these-settings-interact-during-a-history-rolling-restart)). No point setting both.
-- **Don't set `history.startupMembershipJoinDelay` alongside aligned changes** — it's redundant with them and can work against them.
-- **Frontend** owns no shards or partitions, so it has no aligned-changes setting. Its only knob is `frontend.shutdownDrainDuration`, which drains in-flight requests before the pod exits — a small, optional smoothing for frontend rolls.
+- **`history.shutdownDrainDuration` and `matching.shutdownDrainDuration`.** A longer wait when a
+  history or matching pod stops does not help workflows, and makes each stop longer.
+- **`frontend.shutdownDrainDuration`.** A longer wait does not help workflows, and can make each
+  frontend pod stop longer.
 
-##### How these settings interact during a history rolling restart
+Behind a load balancer that checks the gRPC health of each frontend pod, set
+`frontend.shutdownFailHealthCheckDuration` to `10s`
+([recommendation for `frontend.shutdownFailHealthCheckDuration`](./production-baseline-dynamic-config.md#rec-frontend-fail-health-check)).
 
-On **shutdown**, a history pod follows one of two strategies, and they're mutually exclusive:
+##### How a history pod stops and starts during a rolling upgrade
 
-- **Aligned eviction (`history.alignMembershipChange`)** — the recommended one. The pod schedules its eviction on a shared clock boundary, so its ownership change lands on the other pods within milliseconds instead of propagating over `500–1000ms` — that's what keeps shards from bouncing during the restart. Its shutdown wait is `alignment wait + history.shardLingerTimeLimit + history.shardFinalizerTimeout` (defaults `0s` / `2s`).
-- **Plain drain (`history.shutdownDrainDuration`)** — the pod evicts from the ring immediately, then sleeps this long so in-flight requests drain before exit.
+With the baseline dynamic configs, each history pod in a rolling upgrade stops and starts like this:
 
-> If `history.alignMembershipChange > 0`, the pod takes the aligned-eviction path and **`history.shutdownDrainDuration` is not used** — setting both does not add them together. So with aligned changes on, leave the drain unset.
+- **When the history pod stops.** The other history pods take its shards as soon as they notice the
+  stop. The stopping history pod waits for `history.shutdownDrainDuration` (default `0s`), then
+  shuts down.
+- **When the new history pod starts.** The new history pod waits for
+  `history.startupMembershipJoinDelay` (`5s` in the baseline files), then takes its shards. So the
+  shards of the stopping history pod and the shards for the new history pod move one after the
+  other, not at the same time.
 
-On **startup**, `history.startupMembershipJoinDelay` makes a starting pod wait before it joins the ring. With aligned changes on it's redundant and can even work against them, so leave it off.
-
-Matching works the same way for its task-queue partitions (`matching.alignMembershipChange`); frontend owns nothing that moves, so none of this applies to it.
+[Cluster scaling and restarts](./production-baseline-dynamic-config.md#42-cluster-scaling-and-restarts)
+covers what changes with `history.alignMembershipChange` set, and how matching and frontend pods
+stop and start.
 
 #### Kubernetes: RollingUpdate, not Recreate
 
@@ -537,10 +568,19 @@ RollingUpdate on its own is enough for no-downtime (healthy replicas keep servin
 |---|---|---|
 | Replicas | Deployment | **≥ 2 per service**, so healthy pods keep serving while others cycle |
 | `maxUnavailable` | RollingUpdate strategy | **`1`**, especially for history — cycle one pod at a time so shard movement stays to a single handoff |
-| `terminationGracePeriodSeconds` | Pod spec (Kubernetes, default `30`) | Keep it **above the pod's shutdown wait** — the aligned-eviction wait (or the drain, if you use `shutdownDrainDuration`). If the grace period is shorter, Kubernetes SIGKILLs the pod mid-shutdown and the graceful handoff is lost |
+| `terminationGracePeriodSeconds` | Pod spec (Kubernetes, default `30`) | Keep it **above the time each pod waits when it stops**. If the grace period is shorter, Kubernetes kills the pod before the pod hands over its shards or task queue partitions |
 | Readiness probe | Pod spec | Kubernetes only routes requests to pods reporting ready, so a shutting-down pod stops getting new work and can drain cleanly |
 
-The pod's shutdown wait comes from the [Pre-rollout dynamic config](#pre-rollout-dynamic-config) settings (the aligned-eviction wait, or the drain). Keep `terminationGracePeriodSeconds` comfortably above whichever you use.
+The [Pre-rollout dynamic config](#pre-rollout-dynamic-config) settings decide how long each pod
+waits when it stops. With the baseline dynamic configs:
+
+- **Matching pods** wait about 8 to 20 seconds longer, because of `matching.alignMembershipChange`.
+  Keep `terminationGracePeriodSeconds` of matching pods above 20 seconds
+  ([recommendation for the shutdown grace period of matching pods](./production-baseline-dynamic-config.md#rec-grace-period-above-aligned-wait)).
+- **Frontend pods** with `frontend.shutdownFailHealthCheckDuration` at `10s` take about 11 seconds
+  to stop.
+
+The Kubernetes default of 30 seconds covers both.
 
 #### Schema check at startup
 

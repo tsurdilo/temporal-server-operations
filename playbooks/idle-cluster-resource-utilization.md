@@ -591,6 +591,11 @@ second. Raising these intervals would save little, and lowering them adds databa
 setting worth revisiting is `system.namespaceCacheRefreshInterval`, and only on a cluster with
 many namespaces; [section 5.7](#57-settings-for-the-per-namespace-work) covers it.
 
+The [Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) playbook sets
+each background work dynamic config to its default value. A cluster that moves to a baseline file
+therefore gets back the default of any background work dynamic config changed earlier
+([Cluster background work](./production-baseline-dynamic-config.md#43-cluster-background-work)).
+
 **The settings for these database calls are now covered.** [Section
 3.4](#34-memory-and-cpu-a-service-instance-holds-at-rest) covers the memory and CPU each service
 instance holds.

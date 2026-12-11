@@ -145,6 +145,10 @@ history.archivalProcessorMaxPollRPS         = 1       # stop loading new archiva
 
 **What this does:** archival tasks stop running, so there are no more calls to the backend, no failures, and nothing gets written to the DLQ. The archival tasks simply wait, idle, until you resume — nothing is lost.
 
+The [Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) playbook lists
+both pause values, with the default values to put back when you resume, `20` and `512`
+([Troubleshooting](./production-baseline-dynamic-config.md#49-troubleshooting)).
+
 **Confirm it worked** (on the Archival Health row): the Signal 1 error rate drops to ~0, and the Signal 2 DLQ writes and write-failures stop. History pod CPU / memory and persistence latency should settle back to normal.
 
 **One thing to know: this pauses archival for the whole host.** These two settings are host-wide — they pause archival for **every** namespace on the host, not just one.

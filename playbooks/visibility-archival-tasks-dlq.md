@@ -282,6 +282,10 @@ task. With `history.TaskDLQEnabled` off, the history service drops such a task i
 the message `Dropping task due to terminal error` at log level ERROR. Nothing else keeps a record of
 the dropped task.
 
+The [Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) playbook lists
+`history.TaskDLQEnabled` among the dynamic configs never to set to another value
+([Dynamic configs never to change](./production-baseline-dynamic-config.md#5-dynamic-configs-never-to-change)).
+
 The attempt count is kept in memory by the history service. If the shard moves to another history
 instance or the instance restarts, the count starts again, so reaching the DLQ can take longer than an
 hour.

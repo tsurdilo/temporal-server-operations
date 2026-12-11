@@ -34,7 +34,7 @@ Quick reference — all recommendations below are explained in detail in the sec
   - **Force-replication backlog:** `true` stops a force-replication backlog of closed workflows from holding up the handover. This only works when `history.enableTransitionHistory` is `false`, which is the default up to v1.29.x. From v1.30.0 that setting is `true` by default, and a force-replication backlog holds up the handover whether tiered processing is on or off. Let force-replication finish before you start the handover.
 
   See [Dynamic config](#dynamic-config).
-- Set `system.enableNamespaceHandoverWait: true` on **both clusters**. Dynamic config, no restart needed. Eliminates the `Unavailable` error during the HANDOVER drain window — clients see latency instead.
+- On v1.28.0 to v1.31.x, set `system.enableNamespaceHandoverWait: true` on **both clusters**. The pods pick up the new value without a pod restart. Requests for the namespace then wait during the HANDOVER drain window instead of failing with `Unavailable`, so clients see latency instead of an error. The setting does not exist before v1.28.0. From v1.32.0 the server always waits, and the setting is gone. The baseline files set it in the v1.28 to v1.31 files, next to the other multi-cluster settings ([Multi-cluster replication](./production-baseline-dynamic-config.md#47-multi-cluster-replication)).
 - Confirm `system.enableNamespaceNotActiveAutoForwarding` is not set to `false` on either cluster, for this namespace or for all namespaces. The setting is namespace-scoped and defaults to `true`. If it is `false` for a namespace, nothing is forwarded for that namespace regardless of `dcRedirectionPolicy`. A value of `true` does not turn forwarding on by itself, because forwarding also needs `dcRedirectionPolicy` to be set. See [Setting dcRedirectionPolicy](#setting-dcredirectionpolicy) and [API forwarding to the active cluster: cluster policy and per-namespace settings](#api-forwarding-to-the-active-cluster-cluster-policy-and-per-namespace-settings).
 - Do not lower `history.standbyTaskMissingEventsDiscardDelay` below its default (15m) on the standby — lower values increase the risk of workflows getting stuck post-flip.
 - Before every handover, including one that hands a namespace back to the cluster it came from, check [Replication DLQ Writes](../observability/dashboards/server/namespace-failover-graceful-handover-readme.md#panel-replication-dlq-writes-stat). If it is non-zero, list the standby's replication DLQ and merge it first. An update left in that DLQ means the standby's copy of a workflow is out of date, and after the flip that copy is the one that runs. See [section 1.2](#12-is-the-replication-stream-between-clusters-healthy).
@@ -82,7 +82,12 @@ What happens at each phase depends on two things: which cluster your clients and
 | Clients calling StartWorkflow, SignalWorkflow, etc. | `Unavailable` — **SDK retries automatically.** Requests are delayed, not failed, as long as the drain completes before the SDK's retry deadline. |
 | Workers calling RespondWorkflowTaskCompleted, heartbeats | `Unavailable` — **SDK retries automatically.** In-flight WFTs are safe — the worker holds the result and retries. |
 
-> **`system.enableNamespaceHandoverWait` controls whether callers see a latency spike or an error.** When `true` (recommended), the frontend holds the connection open and releases it the moment HANDOVER exits — callers see a latency increase but no error at all. When `false` (default), `Unavailable` is returned immediately and the SDK retries. Set this to `true` on both clusters as a permanent standing configuration — no restart required. This is how Temporal Cloud operates.
+> **`system.enableNamespaceHandoverWait` decides whether callers see a slower request or an error during HANDOVER.** The setting exists from v1.28.0 to v1.31.x:
+>
+> - **`true` (recommended):** the frontend service holds each request until HANDOVER ends. Callers see a slower response instead of an error. If HANDOVER lasts longer than the deadline of the request, the server ends the request with `Unavailable`, and the SDK retries.
+> - **`false` (default):** the request fails with `Unavailable` without waiting, and the SDK retries.
+>
+> Set `true` on both clusters and leave it on. The pods pick up the new value without a pod restart. From v1.32.0 the server always holds the request, as with `true`, and the setting is gone.
 
 **Step 6 and beyond (post-flip) — what clients and workers experience depends on `dcRedirectionPolicy` on the old active.**
 
@@ -913,12 +918,12 @@ Step 4 put the namespace into HANDOVER state. The active cluster's frontend is n
 
 **What your clients see during HANDOVER**
 
-Write calls to the active cluster return `Unavailable` during the drain window. What happens next depends on `system.enableNamespaceHandoverWait`:
+Write calls to the active cluster return `Unavailable` during the drain window. What happens next depends on the server release, and on `system.enableNamespaceHandoverWait` from v1.28.0 to v1.31.x:
 
-- **`false` (default):** the active returns `Unavailable` immediately. The SDK retries with backoff. If the drain finishes before retries exhaust, the retry succeeds and nothing is lost.
-- **`true` (recommended, set on both clusters):** the active holds the connection open and waits for HANDOVER state to exit. If the drain completes in time, the original call succeeds — the client never sees an error. If it does not complete in time, the server returns `Unavailable` and the SDK retries from that point.
+- **`false` (default) on v1.28.0 to v1.31.x, and every release before v1.28.0:** the active returns `Unavailable` immediately. The SDK retries with backoff. If the drain finishes before retries exhaust, the retry succeeds and nothing is lost.
+- **`true` (recommended, set on both clusters) on v1.28.0 to v1.31.x, and every release from v1.32.0:** the active holds the connection open and waits for HANDOVER state to exit. If the drain completes in time, the original call succeeds, and the client never sees an error. If the drain does not complete in time, the server returns `Unavailable` and the SDK retries from that point.
 
-Neither setting causes workflow starts or signals to be lost on its own — loss requires the SDK to exhaust its full retry budget, which does not happen on a drain that completes in seconds. Setting `true` reduces the chance the client sees any error at all.
+Neither value of `system.enableNamespaceHandoverWait` causes workflow starts or signals to be lost on its own. Loss requires the SDK to exhaust its full retry budget, which does not happen on a drain that completes in seconds. Setting `true` reduces the chance the client sees any error at all.
 
 Once the flip completes, `Unavailable` clears. What clients hitting the **old active** see after that depends on forwarding policy:
 - **`dcRedirectionPolicy=all-apis-forwarding` on old active:** write calls are forwarded to the new active transparently — no errors.

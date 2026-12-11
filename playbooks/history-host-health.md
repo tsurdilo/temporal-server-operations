@@ -196,7 +196,10 @@ its gRPC health to `NOT_SERVING`:
 - **A poll that reaches the shutting-down pod records `3` before server v1.32.0.** From server
   v1.32.0, the poll records `2` when the pod started more than 60 seconds earlier.
 - **With `history.alignMembershipChange` set, more polls reach the shutting-down pod.** The pod
-  stays in the membership until the aligned time, while its gRPC health is already `NOT_SERVING`.
+  stays in the membership until the aligned time, while its gRPC health is already `NOT_SERVING`. The
+  [Production Dynamic Config — Baseline](./production-baseline-dynamic-config.md) playbook keeps
+  `history.alignMembershipChange` at `0s`
+  ([recommendation for `history.alignMembershipChange`](./production-baseline-dynamic-config.md#rec-history-align-off)).
 
 ### Practical implications for alerting
 
